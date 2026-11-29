@@ -1,6 +1,6 @@
 # Render Blueprint - free 24/7 hosting of the website + API.
 # Render: New > Blueprint > pick this GitHub repo. It asks for the values marked "sync: false".
-# The database is a free Aiven for MySQL service (Render has no MySQL of its own).
+# The database is MySQL-compatible: TiDB Cloud Starter (free) or Aiven for MySQL. Render has no MySQL of its own.
 services:
   - type: web
     name: smartcart
@@ -15,11 +15,11 @@ services:
     # /api/health (database included) is the one to watch: it answers 503 when MySQL is down.
     healthCheckPath: /api/health/live
     envVars:
-      - key: DB_HOST            # Aiven > your MySQL service > Overview > Host
+      - key: DB_HOST            # TiDB Cloud > Connect > Host (or Aiven > Overview > Host)
         sync: false
-      - key: DB_PORT            # Aiven > Port (a 5-digit number, not 3306)
+      - key: DB_PORT            # TiDB Cloud: 4000 (Aiven: a 5-digit number)
         sync: false
-      - key: DB_PASSWORD        # Aiven > Password (user avnadmin)
+      - key: DB_PASSWORD        # TiDB Cloud > Connect > Password (or Aiven > Password)
         sync: false
       - key: ADMIN_PASSWORD     # choose the admin login password for the website
         sync: false
@@ -29,10 +29,10 @@ services:
         sync: false
       - key: UPI_ID             # the shop's UPI ID (e.g. yourname@okaxis) for top-up QR codes. Optional.
         sync: false
-      - key: DB_USER
-        value: avnadmin
-      - key: DB_NAME
-        value: defaultdb
+      - key: DB_USER            # TiDB Cloud > Connect > User, WITH its prefix (e.g. 3xYzAbC.root); Aiven: avnadmin
+        sync: false
+      - key: DB_NAME            # e.g. cartless (created by the app if missing); Aiven: defaultdb
+        sync: false
       - key: DB_SSL
         value: "1"
       - key: JWT_SECRET
