@@ -45,7 +45,7 @@ DEFAULT_INI = """\
 
 [server]
 # Your public website (Render), or a laptop on the same WiFi: http://<laptop IP>:5000
-url = https://smartcart-gkrx.onrender.com
+url = https://smartcart-1-5j79.onrender.com
 # DEVICE_KEY from Render > your service > Environment (or backend/.env on the laptop).
 device_key = PASTE_DEVICE_KEY_HERE
 device_id = rpi-cart

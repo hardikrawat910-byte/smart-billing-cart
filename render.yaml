@@ -6,6 +6,8 @@ services:
     name: smartcart
     runtime: python
     plan: free
+    # Same region as the TiDB Cloud cluster (ap-southeast-1): every database call stays local.
+    region: singapore
     buildCommand: pip install -r backend/requirements.txt
     # seed.py is safe to run on every start: it only creates what is missing. "--soft": if MySQL is
     # down it says so in the log and the web server starts anyway (it finishes the setup by itself once

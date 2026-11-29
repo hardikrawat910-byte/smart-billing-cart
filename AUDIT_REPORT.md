@@ -62,6 +62,15 @@ the manual steps listed below, because the live outage itself is on Render/Aiven
 | E-10 | **Not done** (fallback colours for pre-2023 browsers) | — |
 | F-1, F-2 | Fixed | README/SETUP updated |
 
+**Deployment update (29 November 2026).** Root cause of A-1 confirmed: the Aiven trial had ended and the
+database was powered off for lack of credits (Aiven retired free MySQL on 6 November 2026). The database moved
+to **TiDB Cloud Starter** (free, MySQL-compatible, Singapore) after the full test suite passed against TiDB
+v8.5.1 locally. The site moved to a new Render service in **Singapore**, next to the database:
+**https://smartcart-1-5j79.onrender.com** (v2.9.1, `/api/health` reports the database ok). Measured from a US test machine, database
+requests now take the same time as static files (about 10 ms extra), against roughly 400 ms extra when
+the site ran in Oregon. The old Oregon service (`smartcart-gkrx.onrender.com`) is suspended. Data from the
+Aiven database was not carried over; customers sign up again.
+
 ---
 
 ## Executive Summary

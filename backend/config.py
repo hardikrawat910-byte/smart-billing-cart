@@ -100,7 +100,7 @@ class Config:
 
     # Google sign-in (optional). Client ID from Google Cloud > APIs & Services > Credentials.
     # The project's own Google OAuth client (a client ID is public - it is in every login page).
-    # Its authorised origin is https://smartcart-gkrx.onrender.com; set GOOGLE_CLIENT_ID to use another.
+    # Its authorised origins must include the live site (https://smartcart-1-5j79.onrender.com); set GOOGLE_CLIENT_ID to use another.
     GOOGLE_CLIENT_ID = _env("GOOGLE_CLIENT_ID",
                             "509721464654-jup11mkrmvqrctvipqm024sfti0t5j4a.apps.googleusercontent.com")
     # Google accounts that become admins when they sign in, comma separated.

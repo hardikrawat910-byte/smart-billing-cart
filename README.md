@@ -6,7 +6,7 @@
 
 CartLess Checkout is a self-checkout cart for a neighbourhood general store. Shoppers scan items with their phone. A Raspberry Pi on the cart weighs and photographs each item to check it matches the scan. The shopper pays from a CartLess Wallet, and the Pi camera checks the bill QR at the exit.
 
-**Live demo:** https://smartcart-gkrx.onrender.com
+**Live demo:** https://smartcart-1-5j79.onrender.com
 (free hosting: the first visit after a quiet spell can take about 30 seconds to wake up)
 
 Built as a side project.

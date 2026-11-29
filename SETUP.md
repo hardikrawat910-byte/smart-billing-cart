@@ -219,7 +219,8 @@ in the Pi's own browser these pages leave the camera to the Pi program while it 
 4. **Audience > Publish app** (only name/email/profile are used, so no review is needed),
    or keep it in Testing and add your team's Gmail addresses as test users.
 5. The project's own client ID (`509721464654-jup11...apps.googleusercontent.com`, origin
-   `https://smartcart-gkrx.onrender.com`) is built into `config.py`, so the live site needs no setting.
+   `https://smartcart-1-5j79.onrender.com`) is built into `config.py`, so the live site needs no setting. If the site moves to a new
+   address, add that address under Authorised JavaScript origins in Google Cloud, or Google sign-in stops working.
    For another site or client, put its Client ID in `GOOGLE_CLIENT_ID` (Render > Environment, or
    `backend/.env`). The client **secret** is not used and must never be put in the code. Optional:
    `ADMIN_GOOGLE_EMAILS=you@gmail.com` makes those Google accounts admins.
@@ -357,13 +358,23 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 | POST | /api/hardware/simulate | admin | Fake readings for demos |
 
 ## Host it 24/7 for free (Render + Aiven MySQL)
-1. Aiven (aiven.io): create a free **MySQL** service. Note Host, Port and Password (user `avnadmin`, database `defaultdb`).
+1. Database: **TiDB Cloud Starter** (tidbcloud.com, free, MySQL-compatible; Aiven's free MySQL plan was retired in
+   November 2026). Create a cluster in **Singapore** (ap-southeast-1), open **Connect** and note Host, Port (4000),
+   User (with its prefix, e.g. `3xYzAbC.root`) and Password. Set `DB_NAME=cartless` (created by the app) and `DB_SSL=1`.
 2. Put this project in a GitHub repository (never commit `backend/.env`, `.jwt_secret` or
    `.device_key` - `.gitignore` already leaves them out).
 3. Render (render.com): New > Blueprint > choose the repo. Fill DB_HOST, DB_PORT, DB_PASSWORD and
    ADMIN_PASSWORD (GOOGLE_CLIENT_ID / ADMIN_GOOGLE_EMAILS / UPI_ID are optional), then Apply.
 4. Your site is `https://<name>.onrender.com`. The free plan sleeps after 15 min without visitors
    (the website shows "Waking up the server..." meanwhile); while the Pi is on, its heartbeat keeps it awake.
+**Without a Blueprint** (New > Web Service): Region **Singapore** (same as the database), Build Command
+`pip install -r backend/requirements.txt`, Start Command
+`cd backend && python seed.py --soft && gunicorn app:app --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT`,
+Health Check Path `/api/health/live`, and the same Environment values as above. When moving to a new
+service, copy `JWT_SECRET` and `DEVICE_KEY` exactly from the old one: a new `JWT_SECRET` makes every
+bill already paid fail at the exit gate and logs everyone out; a new `DEVICE_KEY` locks the Pi out.
+Then put the new address in the Pi's `cart_agent.ini` (`url = ...`) and in Google Cloud's Authorised
+JavaScript origins, and suspend the old service (free services share 750 hours a month).
 To update later: upload the new files to the same repository - Render redeploys by itself.
 Variables added after the first deploy (e.g. GOOGLE_CLIENT_ID, UPI_ID) go in Render > your service > Environment.
 Uploaded camera photos are not kept after a restart (free disk is temporary); readings and orders are
