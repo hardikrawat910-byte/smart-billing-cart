@@ -5,7 +5,7 @@ from urllib.parse import quote_plus
 
 from dotenv import load_dotenv
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.9.1"
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
@@ -65,10 +65,11 @@ def db_ssl_args():
 
 
 def _engine_options():
-    options = {"pool_pre_ping": True, "pool_recycle": 280}
+    # A dead database must fail fast (a few seconds), not hold every request for a minute.
+    connect_args = {"connect_timeout": int(_env("DB_CONNECT_TIMEOUT", "5"))}
     if db_ssl_args():
-        options["connect_args"] = {"ssl": db_ssl_args()}
-    return options
+        connect_args["ssl"] = db_ssl_args()
+    return {"pool_pre_ping": True, "pool_recycle": 280, "connect_args": connect_args}
 
 
 class Config:
@@ -108,7 +109,9 @@ class Config:
     # Security: wrong passwords allowed per email (and per IP) before a 15-minute lock.
     # API flood protection (see security.RateLimiter). RATE_LIMIT=0 switches it off (tests).
     RATE_LIMIT_ENABLED = _env("RATE_LIMIT", "1") != "0"
-    REGISTER_PER_HOUR = int(_env("REGISTER_PER_HOUR", "20"))
+    # New accounts per hour from ONE network address. A college or office Wi-Fi shows the whole room as
+    # one address, so this must cover a full class signing up at once.
+    REGISTER_PER_HOUR = int(_env("REGISTER_PER_HOUR", "200"))
     LOGIN_MAX_FAILURES = int(_env("LOGIN_MAX_FAILURES", "5"))
     LOGIN_LOCK_MINUTES = int(_env("LOGIN_LOCK_MINUTES", "15"))
 

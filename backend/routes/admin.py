@@ -1,10 +1,12 @@
 import io
+import os
 import time
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 import cache
 from config import APP_VERSION
@@ -19,10 +21,12 @@ from services import (HEX_RE, MODES, admin_required, clean_code, code_variants, 
                       to_int)
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
+MAX_STOCK = 1_000_000
 
 
-def parse_product(data):
-    """Validate an admin product form. Returns (fields, errors)."""
+def parse_product(data, partial=False):
+    """Validate an admin product form. Returns (fields, errors).
+    partial=True (editing): stock and status are changed only when they are sent."""
     fields, errors = {}, {}
 
     def text(key, max_len, required=False):
@@ -67,20 +71,22 @@ def parse_product(data):
     if code and is_barcode_number(code) and not gtin_check_ok(code):
         errors["qr_code"] = "This barcode number's last digit doesn't check out - scan it instead of typing"
 
-    stock = to_int(data.get("stock", 0))
-    if stock is None or stock < 0:
-        errors["stock"] = "Must be a whole number, 0 or more"
-    fields["stock"] = stock
+    if not partial or "stock" in data:
+        stock = to_int(data.get("stock", 0))
+        if stock is None or not 0 <= stock <= MAX_STOCK:
+            errors["stock"] = f"Must be a whole number from 0 to {MAX_STOCK:,}"
+        fields["stock"] = stock
 
     color = str(data.get("ref_color") or "").strip().lower()
     if color and not HEX_RE.match(color):
         errors["ref_color"] = "Use a colour like #a1b2c3"
     fields["ref_color"] = color or None
 
-    status = data.get("status", "draft")
-    if status not in ("draft", "published"):
-        errors["status"] = "Must be draft or published"
-    fields["status"] = status
+    if not partial or "status" in data:
+        status = data.get("status", "draft")
+        if status not in ("draft", "published"):
+            errors["status"] = "Must be draft or published"
+        fields["status"] = status
 
     mrp, price = fields.get("mrp"), fields.get("price")
     if mrp is not None and price is not None and "mrp" not in errors and mrp < price:
@@ -95,9 +101,23 @@ def parse_product(data):
 
 
 def apply_product(product, data):
-    fields, errors = parse_product(data)
+    editing = product.id is not None
+    fields, errors = parse_product(data, partial=editing)
     if errors:
         return error("Please fix the highlighted fields", 422, fields=errors)
+    if editing and "stock" in fields:
+        # The form sends the stock it showed when it was opened ("stock_original"). Sales may have
+        # happened since: an unchanged stock field must not put sold items back on the shelf count,
+        # and a changed one must not overwrite stock that moved in the meantime.
+        original = to_int(data.get("stock_original"))
+        if original is not None:
+            if fields["stock"] == original:
+                del fields["stock"]                       # admin didn't touch stock: leave it as it is
+            elif original != product.stock:
+                return error(f"Stock changed from {original} to {product.stock} while the form was open "
+                             "(items were sold or restocked). Check the number and save again.", 409,
+                             fields={"stock": f"Now {product.stock} - enter the new count again"},
+                             stock=product.stock)
     clash = Product.query.filter(Product.qr_code.in_(code_variants(fields["qr_code"])),
                                  Product.id != (product.id or 0)).first()
     if clash:
@@ -142,7 +162,12 @@ def create_product(user):
     if problem:
         return problem
     db.session.add(product)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:            # the same code saved twice at the same moment
+        db.session.rollback()
+        return error("That code is already used by another product", 409,
+                     fields={"qr_code": "Already used by another product"})
     cache.products.clear("admin changed a product")
     return jsonify(product=product.to_dict(admin=True)), 201
 
@@ -150,13 +175,20 @@ def create_product(user):
 @bp.put("/products/<int:product_id>")
 @admin_required
 def update_product(user, product_id):
-    product = get_active(product_id)
+    product = (Product.query.filter(Product.id == product_id, Product.deleted_at.is_(None))
+               .with_for_update().populate_existing().first())      # same lock as checkout
     if product is None:
         return error("Product not found", 404)
     problem = apply_product(product, json_body())
     if problem:
+        db.session.rollback()
         return problem
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error("That code is already used by another product", 409,
+                     fields={"qr_code": "Already used by another product"})
     cache.products.clear("admin changed a product")
     return jsonify(product=product.to_dict(admin=True))
 
@@ -299,6 +331,11 @@ def system(user):
         devices=cache.devices.list(),
         google_sign_in=bool(cfg["GOOGLE_CLIENT_ID"]),
         admin_google_emails=len(cfg["ADMIN_GOOGLE_EMAILS"]),
+        # D-5 check: open this from your phone on mobile data and compare "your_address" with the
+        # phone's public address. If they differ, change PROXY_HOPS (see README).
+        network={"your_address": request.remote_addr,
+                 "x_forwarded_for": request.headers.get("X-Forwarded-For"),
+                 "proxy_hops": int(os.getenv("PROXY_HOPS", "1") or 1)},
     )
 
 
@@ -470,13 +507,18 @@ def dashboard(user):
 @bp.post("/products/<int:product_id>/restock")
 @admin_required
 def restock(user, product_id):
-    """Stock arrived: add to the shelf count (from the dashboard's Running low list)."""
-    product = get_active(product_id)
-    if product is None:
-        return error("Product not found", 404)
+    """Stock arrived: add to the shelf count (from the dashboard's Running low list).
+    Under the same row lock as checkout, so simultaneous restocks and sales all count."""
     add = to_int(json_body().get("add"))
     if add is None or add < 1 or add > 10000:
         return error("add must be 1-10000", 422)
+    product = (Product.query.filter(Product.id == product_id, Product.deleted_at.is_(None))
+               .with_for_update().populate_existing().first())
+    if product is None:
+        return error("Product not found", 404)
+    if product.stock + add > MAX_STOCK:
+        db.session.rollback()
+        return error(f"Stock can't go above {MAX_STOCK:,}", 422)
     product.stock += add
     db.session.commit()
     cache.products.clear("admin restocked a product")
@@ -496,6 +538,12 @@ def export_sales(user):
             .join(User, User.id == Order.user_id)
             .filter(Order.created_at >= since, Order.status == "completed")
             .order_by(Order.id, OrderItem.id).all())
+    def cell(value):
+        """Text a customer typed (name, email) must stay text: Excel and Google Sheets would run a cell
+        starting with = + - @ as a formula, so such cells get a leading apostrophe."""
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
     out = io.StringIO()
     out.write("\ufeff")                                  # so Excel reads the rupee sign right
     w = csv.writer(out)
@@ -505,7 +553,7 @@ def export_sales(user):
         local = order.created_at + offset
         saved = (item.unit_mrp - item.unit_price) * item.quantity if item.unit_mrp else 0
         w.writerow([f"SC-{order.id:06d}", local.strftime("%Y-%m-%d"), local.strftime("%H:%M"),
-                    customer.full_name, customer.email, item.product_name, item.quantity,
+                    cell(customer.full_name), cell(customer.email), cell(item.product_name), item.quantity,
                     f"{item.unit_price:.2f}", f"{item.unit_mrp:.2f}" if item.unit_mrp else "",
                     f"{item.unit_price * item.quantity:.2f}", f"{saved:.2f}",
                     f"wallet W-{order.payment_ref:06d}" if order.payment_ref else (order.payment_method or ""),

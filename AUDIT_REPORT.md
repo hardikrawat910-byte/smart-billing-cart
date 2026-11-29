@@ -32,6 +32,38 @@
 
 ---
 
+## Fix status (v2.9.1, 29 November 2026)
+
+30 of the 32 issues are fixed in code and verified against a local MySQL 8.0 replica, run with the
+Render start command. Two items were deliberately left for later (E-5, E-10). A-1 and D-5 also need
+the manual steps listed below, because the live outage itself is on Render/Aiven, not in the code.
+
+| Issue | Status | How it was verified |
+|---|---|---|
+| A-1 | Code fixed; **manual step needed** (Render/Aiven) | `seed.py --soft`: server starts with MySQL down; recovers by itself, without a restart, when MySQL returns |
+| A-2 | Fixed | `/api/health` 503 with MySQL down, 200 when up; `/api/health/live` for Render |
+| A-3 | Fixed | Non-answering API: "may be down" banner at 60 s, error + Try again at 90 s |
+| B-1, B-4 | Fixed | Lost reply then new cart: new cart charged correctly; 4 parallel same-key payments: 1 bill |
+| B-2 | Fixed | Edit during a sale keeps sold units sold (UI and API); 6 parallel restocks add exactly 6 |
+| B-3 | Fixed | 3 runs × 8 simultaneous checks (phone + Pi): exactly 1 EXIT OK each |
+| C-1 | Fixed | 6 parallel adds to cart / scans / list, 4 parallel product creates: no 500s |
+| C-2, C-4, C-5 | Fixed | Failed confirm re-enables buttons and shows real state; refresh errors shown; feed resyncs after restart |
+| C-3 | Fixed | Exit page: red when Pi reader is off, green when it reads |
+| C-6, C-7 | Fixed | Counter uses the shop day; dashboard parts add up to the total |
+| D-1 | Fixed | Locked attacker address; real owner from another address still logs in |
+| D-2 | Fixed | `REGISTER_PER_HOUR` default 200; wait shown in minutes |
+| D-3 | Fixed | Fake device key now limited at request 61 |
+| D-4 | Fixed | Formula-looking names exported as text |
+| D-5 | Code ready; **manual check needed** on the live site | `PROXY_HOPS` setting; Admin > Hardware shows the address the server sees |
+| E-1, F-3 | Fixed | Links carry content hashes; fonts cached; `robots.txt` and `favicon.ico` served |
+| E-2, E-4 | Fixed | Long names at 320/360/390/1366 px: no sideways scroll, amount on screen |
+| E-3, E-6, E-7, E-8, E-9 | Fixed | 16 px inputs; correct camera reason; no false "added"; any-case and 14-digit codes; no staff buttons for shoppers |
+| E-5 | **Not done** (design work: wider staff pages) | — |
+| E-10 | **Not done** (fallback colours for pre-2023 browsers) | — |
+| F-1, F-2 | Fixed | README/SETUP updated |
+
+---
+
 ## Executive Summary
 
 **The website is failing because the live server is not running at all — not because of a bug on a page.** For the whole 37-minute observation window every request to `smartcart-gkrx.onrender.com` was answered by Render's own placeholder (`503 Service Unavailable`, header `x-render-routing: hibernate-pending-wake`, page title "Render - Application loading"), and direct API calls received zero bytes for 232–280 seconds before being cut. A healthy free Render service wakes in about a minute; this one never did. **[Certain]**

@@ -1,4 +1,4 @@
-# CartLess Checkout - full setup and technical guide  (v2.9.0)
+# CartLess Checkout - full setup and technical guide  (v2.9.1)
 
 Back to the [project overview](README.md).
 
@@ -252,8 +252,10 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 - **Memory cache:** the catalogue is kept in the server's RAM; the shop, product pages and every scan
   are answered without asking MySQL. Admin edits and checkouts clear it at once, and it refreshes
   itself every 5 minutes. Hit rate is shown under Admin > Hardware.
-- Pages' CSS/JS are cached by the browser for a week (`?v=2.9.0` in the links changes with each version);
-  pages themselves and all API answers are never cached stale.
+- Pages' CSS/JS/images are cached by the browser for a week. The server stamps every link with the
+  file's own content hash (`style.css?v=<hash>`), so a changed file always gets a new link - nobody keeps
+  an old script after an update, and nobody has to remember to change a version number.
+  Pages themselves and all API answers are never cached stale.
 - 5 wrong passwords for an email lock it for 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`).
 - **Rate limits** on every API call: 300 a minute per logged-in user (1200 per network address when
   logged out - a whole campus can share one), 60 changes a minute per user, 20 sign-ups an hour per
@@ -275,7 +277,8 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 
 | Method | Route | Auth | Purpose |
 |---|---|---|---|
-| GET | /api/health | - | Server up, hardware mode, version |
+| GET | /api/health | - | Server AND database up: 200, or 503 `{"ok": false, "database": "unreachable"}` |
+| GET | /api/health/live | - | Web process running (Render's health check; ignores the database) |
 | GET | /api/auth/config | - | Google client ID for the login page (or null) |
 | POST | /api/auth/register | - | Create account, returns JWT |
 | POST | /api/auth/login | - | Log in, returns JWT (locked after 5 wrong passwords) |
@@ -314,7 +317,8 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 | POST | /api/counter/topups/{id}/confirm | admin | `{"method": "cash"/"upi"}` credits the wallet once |
 | GET | /api/counter/overview | admin | Waiting tokens, recent activity, today's cash/UPI |
 | POST | /api/counter/credit | admin | Add money by email `{email, amount, note}` |
-| GET | /api/counter/customers | admin | Search customers `?q=` |
+| GET | /api/counter/customers | admin | Search customers `?q=` (`&limit=` 1-50) |
+| POST | /api/counter/reset-password | admin | Customer forgot their password: `{email}` -> one-time password (not for staff accounts) |
 | GET | /api/orders | user | Order history |
 | GET | /api/orders/{id} | user | One bill (with its exit pass code) |
 | GET | /api/profile | user | Profile + stats |
@@ -354,8 +358,8 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 
 ## Host it 24/7 for free (Render + Aiven MySQL)
 1. Aiven (aiven.io): create a free **MySQL** service. Note Host, Port and Password (user `avnadmin`, database `defaultdb`).
-2. Make a clean copy without secrets: `python create_smartcart.py upload --no-env`,
-   then upload everything inside `upload` to a private GitHub repository.
+2. Put this project in a GitHub repository (never commit `backend/.env`, `.jwt_secret` or
+   `.device_key` - `.gitignore` already leaves them out).
 3. Render (render.com): New > Blueprint > choose the repo. Fill DB_HOST, DB_PORT, DB_PASSWORD and
    ADMIN_PASSWORD (GOOGLE_CLIENT_ID / ADMIN_GOOGLE_EMAILS / UPI_ID are optional), then Apply.
 4. Your site is `https://<name>.onrender.com`. The free plan sleeps after 15 min without visitors
@@ -364,6 +368,20 @@ To update later: upload the new files to the same repository - Render redeploys 
 Variables added after the first deploy (e.g. GOOGLE_CLIENT_ID, UPI_ID) go in Render > your service > Environment.
 Uploaded camera photos are not kept after a restart (free disk is temporary); readings and orders are
 in MySQL, so they stay.
+
+**If the site stops working:** open `https://<name>.onrender.com/api/health`.
+- `"database": "unreachable"` (503): MySQL is not answering. Open the Aiven console: a free service that
+  was idle can be powered off - power it on, and check Host/Port/Password still match Render > Environment.
+  The website itself keeps running and shows "The shop's database is not answering"; it sets the
+  database up again by itself as soon as MySQL answers (no redeploy needed).
+- No answer at all, or Render's "Application loading" page: open Render > your service > **Logs** and
+  **Events** (failed build, suspended service, or the free hours used up for the month).
+
+**Limits that depend on the network:** set `REGISTER_PER_HOUR` (new accounts per hour from one network
+address, default 200 - a campus Wi-Fi counts as one address) and `PROXY_HOPS` (default 1). After the
+first deploy, open Admin > Hardware on your phone using mobile data: "Your address as the server sees it"
+must be the phone's public address (search "what is my IP" on the phone). If it shows a Render address
+instead, set `PROXY_HOPS=2` and check again.
 
 ## Share it from the laptop instead (temporary https link)
 With `python app.py` running: `cloudflared tunnel --url http://localhost:5000` and open the printed

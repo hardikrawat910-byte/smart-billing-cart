@@ -67,15 +67,20 @@ def clean_code(raw):
 
 
 def code_variants(raw):
-    """The same pack can be read as UPC-A (12 digits) or EAN-13 (13 digits, leading 0)."""
+    """The same pack can be read as UPC-A (12 digits), EAN-13 (13 digits, leading 0) or
+    GTIN-14 (14 digits, leading 0). All forms of one barcode match each other."""
     code = clean_code(raw)
     variants = [code]
     if code.isdigit():
-        if len(code) == 12:
-            variants.append("0" + code)
-        elif len(code) == 13 and code.startswith("0"):
-            variants.append(code[1:])
-    return variants
+        digits = code
+        while len(digits) > 12 and digits.startswith("0"):   # 14 -> 13 -> 12 digits
+            digits = digits[1:]
+            variants.append(digits)
+        if len(digits) == 12:
+            variants += ["0" + digits, "00" + digits]
+        elif len(digits) == 13:
+            variants.append("0" + digits)
+    return list(dict.fromkeys(variants))
 
 
 def gtin_check_ok(code):
@@ -136,6 +141,14 @@ def to_int(value, default=None):
         return int(str(value).strip())
     except (TypeError, ValueError):
         return default
+
+
+def lock_user(user_id):
+    """The user's row, re-read and locked until commit. Every change to one shopper's cart, list or
+    wallet takes this lock first, so two requests from the same shopper (two phones, a double tap,
+    a retry) run one after the other instead of colliding. Reads after it use FOR UPDATE so they
+    see what the request before it committed."""
+    return User.query.filter_by(id=user_id).with_for_update().populate_existing().one()
 
 
 def hardware_mode():

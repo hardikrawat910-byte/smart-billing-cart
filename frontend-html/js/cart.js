@@ -15,7 +15,7 @@ async function load() {
     render();
     if (first) reveal(main);
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    main.innerHTML = `${errorCard(err)}`;
   }
 }
 
@@ -25,6 +25,7 @@ function render() {
   if (oldBar) oldBar.remove();
 
   if (!cart.items.length) {
+    sessionStorage.removeItem(CHECKOUT_KEY);      // nothing to pay for: no key to keep
     subtitle.textContent = 'Nothing here yet.';
     main.innerHTML = `<div class="card empty">${icon('cart', 32)}
       <p class="small muted">Scan an item's barcode or browse the shop to start your order.</p>
@@ -189,20 +190,41 @@ function renderPayButton() {
   }
 }
 
+// The "don't bill twice" key belongs to ONE cart: the same key is reused only to retry paying for
+// exactly these items. When the cart changes, a new key is made, so an old key can never stand in
+// for a new bill.
+const CHECKOUT_KEY = 'checkout_key';
+function cartFingerprint(c) {
+  return c.items.map((l) => `${l.product_id}x${l.quantity}`).sort().join(',') + '=' + c.subtotal;
+}
+function checkoutKey() {
+  const fp = cartFingerprint(cart);
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(CHECKOUT_KEY)); } catch (e) { saved = null; }
+  if (saved && saved.fp === fp && saved.key) return saved.key;
+  const key = uuid();
+  sessionStorage.setItem(CHECKOUT_KEY, JSON.stringify({ fp, key }));
+  return key;
+}
+
 async function checkout() {
   const btn = document.getElementById('checkout-btn');
-  // Same key is reused if the request is retried, so the server can never bill twice.
-  let key = sessionStorage.getItem('checkout_key');
-  if (!key) { key = uuid(); sessionStorage.setItem('checkout_key', key); }
+  const key = checkoutKey();
   setBusy(btn, true);
   try {
     const { order } = await api('/api/checkout', { method: 'POST', body: { idempotency_key: key } });
-    sessionStorage.removeItem('checkout_key');
+    sessionStorage.removeItem(CHECKOUT_KEY);
     location.href = `order.html?id=${order.id}&paid=1`;
   } catch (err) {
-    toast(err.status ? err.message : 'Payment failed. Your wallet has not been charged.', 'error');
     setBusy(btn, false);
-    if (err.status === 409 || err.status === 400) load();
+    if (!err.status) {
+      // The answer was lost: the payment may or may not have gone through. Don't guess - look.
+      toast('No answer from the server. Your payment may have gone through: check your wallet history before paying again.', 'error');
+    } else {
+      toast(err.message, 'error');
+    }
+    if (err.data && err.data.code === 'key_reused') sessionStorage.removeItem(CHECKOUT_KEY);
+    load();
   }
 }
 

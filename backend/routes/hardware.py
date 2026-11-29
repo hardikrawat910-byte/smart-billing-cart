@@ -75,7 +75,12 @@ def heartbeat():
     Body: {"device_id": "rpi-cart", "version": "2.5", "roles": ["cart", "exit"],
            "scale": "ok", "camera": "ok", "weight_g": 0.0, "uptime_sec": 1234}"""
     data = json_body()
-    info = {key: data.get(key) for key in ("version", "roles", "scale", "camera", "qr", "uptime_sec")}
+    info = {key: data.get(key) for key in ("version", "scale", "camera", "qr", "uptime_sec")}
+    # keep only well-formed values: one bad heartbeat must not break the staff pages that read them
+    info = {k: (str(v)[:40] if k != "uptime_sec" else v) for k, v in info.items()
+            if isinstance(v, (str, int, float)) and not isinstance(v, bool)}
+    roles = data.get("roles")
+    info["roles"] = [str(r)[:20] for r in roles[:10]] if isinstance(roles, list) else []
     grams = _grams(data.get("weight_g"))
     devices.seen(device_id_from_request("device"), platform_weight_g=grams, **info)
     refresh_alerts()
@@ -89,8 +94,11 @@ def heartbeat():
 def status(user):
     refresh_alerts()
     weight, image = latest_any("weight"), latest_any("image")
-    online = [d["device_id"] for d in devices.list() if d["online"]]
+    listed = devices.list()
+    online = [d["device_id"] for d in listed if d["online"]]
+    from routes.wallet import pi_reader
     return jsonify(mode=hardware_mode(), max_age_sec=current_app.config["READING_MAX_AGE_SEC"],
+                   pi=pi_reader(),                       # is the Pi's camera actually reading codes?
                    weight=weight.to_dict() if weight else None,
                    image=image.to_dict() if image else None,
                    devices_online=online,

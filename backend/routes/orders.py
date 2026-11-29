@@ -29,12 +29,23 @@ def checkout(user):
     if not 8 <= len(key) <= 64:
         return error("A valid idempotency_key (8-64 characters) is required", 422)
 
-    existing = Order.query.filter_by(user_id=user.id, idempotency_key=key).first()
-    if existing:
-        return jsonify(order=existing.to_dict(), replayed=True)
-
+    # One checkout at a time per shopper: a double tap or a retry waits here for the first one to
+    # finish. Every read below is a locking read, so it sees what that first checkout committed.
+    locked_user(user.id)
     lines = CartItem.query.filter_by(user_id=user.id).with_for_update().all()
+    existing = Order.query.filter_by(user_id=user.id, idempotency_key=key).with_for_update().first()
+    if existing:
+        if not lines:
+            # the same Pay pressed twice, or a retry after the answer was lost: the bill already exists
+            db.session.rollback()
+            return jsonify(order=existing.to_dict(), replayed=True)
+        # an old key with a NEW cart: never report the earlier bill as payment for these items
+        db.session.rollback()
+        return error(f"Your earlier payment (bill SC-{existing.id:06d}) went through. "
+                     "Press Pay again to pay for the items now in your cart.", 409,
+                     code="key_reused", order_id=existing.id)
     if not lines:
+        db.session.rollback()
         return error("Your cart is empty", 400)
     ids = [line.product_id for line in lines]
     products = {p.id: p for p in Product.query.filter(Product.id.in_(ids)).with_for_update().all()}

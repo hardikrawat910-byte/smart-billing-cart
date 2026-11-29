@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify
 from extensions import db
 from models import CartItem
 from cache import products as product_cache
-from services import error, hardware_mode, json_body, login_required, to_int
+from services import error, hardware_mode, json_body, lock_user, login_required, to_int
 
 bp = Blueprint("cart", __name__, url_prefix="/api/cart")
 MAX_QTY = 99
@@ -29,7 +29,8 @@ def add_to_cart(user, product, quantity=1):
     """Shared by /cart/items, /scan and admin flag approval. Caller commits.
     `product` can be a Product row or a cached ProductSnapshot (only id/name/stock are used).
     Returns (cart_item, None) or (None, error_response)."""
-    item = CartItem.query.filter_by(user_id=user.id, product_id=product.id).first()
+    lock_user(user.id)                 # one cart change at a time per shopper (no duplicate rows)
+    item = CartItem.query.filter_by(user_id=user.id, product_id=product.id).with_for_update().first()
     new_qty = (item.quantity if item else 0) + quantity
     if new_qty > MAX_QTY:
         return None, error(f"You can add at most {MAX_QTY} of one item", 409)
@@ -74,7 +75,8 @@ def add_item(user):
 @bp.patch("/items/<int:item_id>")
 @login_required
 def update_item(user, item_id):
-    item = CartItem.query.filter_by(id=item_id, user_id=user.id).first()
+    lock_user(user.id)
+    item = CartItem.query.filter_by(id=item_id, user_id=user.id).with_for_update().first()
     if item is None:
         return error("Cart item not found", 404)
     quantity = to_int(json_body().get("quantity"))

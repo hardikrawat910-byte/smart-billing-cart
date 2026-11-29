@@ -175,7 +175,8 @@ def overview(staff):
     pending = (TopupRequest.query.filter_by(status="pending")
                .order_by(TopupRequest.id.desc()).limit(50).all())
     recent = WalletTransaction.query.order_by(WalletTransaction.id.desc()).limit(25).all()
-    start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    from routes.admin import local_day_start          # the shop's day, same as the dashboard
+    start = local_day_start(0)
     totals = dict(db.session.query(WalletTransaction.method, func.coalesce(func.sum(WalletTransaction.amount), 0))
                   .filter(WalletTransaction.kind == "topup", WalletTransaction.created_at >= start)
                   .group_by(WalletTransaction.method).all())
@@ -192,11 +193,11 @@ def overview(staff):
 def pi_reader():
     """The Raspberry Pi program as the counter needs it: is it running, is its camera reading codes,
     and is it new enough to pass top-up tokens here (v2.8.4+ says so with the "tokens" role)."""
-    pis = [d for d in devices.list() if d["device_id"].startswith("rpi") or "exit" in (d.get("roles") or [])]
+    pis = [d for d in devices.list() if d["device_id"].startswith("rpi") or "exit" in (d.get("roles") if isinstance(d.get("roles"), list) else [])]
     if not pis:
         return None
     d = pis[0]                                   # the most recently heard from
-    roles = d.get("roles") or []
+    roles = d.get("roles") if isinstance(d.get("roles"), list) else []
     return {"device_id": d["device_id"], "online": d["online"], "version": d.get("version"),
             "reads_codes": "exit" in roles and d.get("qr") not in (None, "off"),
             "reads_tokens": "tokens" in roles, "last_seen_sec": d["last_seen_sec"]}
@@ -249,6 +250,6 @@ def customers(staff):
         return jsonify(customers=[])
     like = f"%{term}%"
     rows = (User.query.filter(db.or_(User.email.ilike(like), User.full_name.ilike(like)))
-            .order_by(User.full_name).limit(to_int(request.args.get("limit"), 8) or 8).all())
+            .order_by(User.full_name).limit(max(1, min(50, to_int(request.args.get("limit"), 8) or 8))).all())
     return jsonify(customers=[{"name": u.full_name, "email": u.email,
                                "balance": float(u.wallet_balance or 0)} for u in rows])

@@ -57,7 +57,7 @@ class ProductCache:
             items = [ProductSnapshot(p) for p in rows]
             self._items = items
             self._by_id = {p.id: p for p in items}
-            self._by_code = {p.qr_code: p for p in items}
+            self._by_code = {p.qr_code.upper(): p for p in items}      # codes match in any letter case
             self._loaded_at = time.monotonic()
             self.misses += 1
             if self.last_reason == "not loaded yet":
@@ -77,8 +77,8 @@ class ProductCache:
         from services import code_variants
         self._ensure()
         for variant in code_variants(code):
-            if variant in self._by_code:
-                return self._by_code[variant]
+            if variant.upper() in self._by_code:
+                return self._by_code[variant.upper()]
         return None
 
     def categories(self):

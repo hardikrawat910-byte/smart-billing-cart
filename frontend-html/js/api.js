@@ -42,9 +42,11 @@ class ApiError extends Error {
 }
 
 // ---- connection banner: "server waking up" (free hosting sleeps when idle) and offline ----
+const REQUEST_TIMEOUT_MS = 90000;      // a cold start takes about a minute; after 90 s, give up and say so
 const Net = {
   pending: 0,
   timer: null,
+  slowTimer: null,
   el() {
     let el = document.getElementById('net-banner');
     if (!el) {
@@ -67,11 +69,17 @@ const Net = {
     this.pending += 1;
     if (!this.timer && navigator.onLine !== false) {
       this.timer = setTimeout(() => this.show('Waking up the server&hellip; the first visit after a quiet spell takes up to a minute.'), 2500);
+      this.slowTimer = setTimeout(() => this.show('Still no answer after a minute. The server may be down - '
+        + 'this page will stop waiting in 30 seconds and let you try again.'), 60000);
     }
   },
   done() {
     this.pending = Math.max(0, this.pending - 1);
-    if (this.pending === 0) { clearTimeout(this.timer); this.timer = null; if (navigator.onLine !== false) this.hide(); }
+    if (this.pending === 0) {
+      clearTimeout(this.timer); clearTimeout(this.slowTimer);
+      this.timer = null; this.slowTimer = null;
+      if (navigator.onLine !== false) this.hide();
+    }
   },
 };
 window.addEventListener('offline', () => Net.show('You are offline. Check the Wi-Fi or mobile data.', true));
@@ -88,14 +96,21 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
   const token = Auth.token();
   if (auth && token) headers.Authorization = 'Bearer ' + token;
   let res;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
   Net.start();
   try {
-    res = await fetch(API_BASE + path, { method, headers, body: isForm ? body : (body !== undefined ? JSON.stringify(body) : undefined) });
+    res = await fetch(API_BASE + path, { method, headers, signal: controller ? controller.signal : undefined,
+      body: isForm ? body : (body !== undefined ? JSON.stringify(body) : undefined) });
   } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError('The server did not answer for 90 seconds. It may be down or still starting - try again in a minute.', 0, { timeout: true });
+    }
     throw new ApiError(isLocalServer()
       ? 'Cannot reach the server. Is Flask (python app.py) running?'
       : 'Cannot reach the server. Check your internet connection and try again.', 0);
   } finally {
+    clearTimeout(timeout);
     Net.done();
   }
   let data = {};
@@ -103,6 +118,13 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
   if (res.status === 401 && auth && token) { Auth.clear(); goToLogin(); }
   if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data);
   return data;
+}
+
+// A failed load: the reason and a "Try again" button (reloads the page), instead of a page that
+// keeps its grey loading shapes forever.
+function errorCard(err) {
+  return `<div class="card small muted" role="alert"><p>${esc(err && err.message ? err.message : 'Something went wrong.')}</p>
+    <a class="btn btn-secondary btn-sm" style="margin-top:10px" href="">Try again</a></div>`;
 }
 
 function money(n) {

@@ -104,10 +104,19 @@ def check_bill(code, staff=None, device_id=None, bag_weight_g=None):
         return result("hold", f"Hold the customer: {reason}. Check the bag, then scan again.", 409,
                       order, checks)
 
-    order.exit_verified_at = utcnow()
-    order.exit_verified_by = staff.id if staff else None
-    order.exit_verified_device = device_id
+    # Mark the bill used in ONE guarded step: only if it is still unused at this instant. When the
+    # staff phone and the Pi camera (or two phones) read the same bill together, exactly one wins.
+    now = utcnow()
+    claimed = (Order.query.filter(Order.id == order.id, Order.exit_verified_at.is_(None))
+               .update({"exit_verified_at": now, "exit_verified_by": staff.id if staff else None,
+                        "exit_verified_device": device_id}, synchronize_session=False))
     db.session.commit()
+    db.session.refresh(order)
+    if claimed != 1:
+        checks[2] = {                                     # checks[2] is "Not used before"
+            "name": "Not used before", "ok": False,
+            "detail": f"Already scanned out by {order.exit_by_label()}", "at": order.to_dict()["exit_verified_at"]}
+        return result("used", "This bill was already used to leave the store.", 409, order, checks)
     return result("ok", "Bill verified - the customer may leave.", 200, order, checks)
 
 

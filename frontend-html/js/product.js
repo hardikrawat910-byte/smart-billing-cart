@@ -9,7 +9,7 @@ async function load() {
       <div style="margin-top:16px">${Skel.line(100)}${Skel.line(95)}${Skel.line(60)}</div></div>
     ${Skel.block(44, 'margin-top:16px')}`);
   try {
-    const [{ product: p }, health] = await Promise.all([api(`/api/products/${encodeURIComponent(id)}`), api('/api/health')]);
+    const [{ product: p }, health] = await Promise.all([api(`/api/products/${encodeURIComponent(id)}`), api('/api/health').catch(() => ({ hardware_mode: 'off' }))]);
     document.title = `${p.name} - CartLess Checkout`;
     document.getElementById('title').textContent = p.category;
     const scanOnly = health.hardware_mode !== 'off';
@@ -33,7 +33,7 @@ async function load() {
     renderActions(p, scanOnly);
     loadRelated(p);
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.status === 404 ? 'This product is not available.' : err.message)}</p>`;
+    main.innerHTML = err.status === 404 ? '<p class="card small muted">This product is not available.</p>' : errorCard(err);
   }
 }
 

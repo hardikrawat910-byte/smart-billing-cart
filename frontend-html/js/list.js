@@ -16,7 +16,7 @@ async function load() {
     render();
     if (first) reveal(main);
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    main.innerHTML = `${errorCard(err)}`;
   }
 }
 
@@ -137,9 +137,9 @@ function suggest() {
 }
 
 async function add(productId) {
-  await change(api('/api/list', { method: 'POST', body: { product_id: productId, quantity: 1, add: true } }), null);
+  const ok = await change(api('/api/list', { method: 'POST', body: { product_id: productId, quantity: 1, add: true } }), null);
   const p = catalogue && catalogue.find((x) => x.id === productId);
-  if (p) toast(`${p.name} added (${aisleLabel(p.aisle)})`);
+  if (ok && p) toast(`${p.name} added (${aisleLabel(p.aisle)})`);
   const input = document.getElementById('add-input');
   if (input) input.focus();
 }
@@ -149,8 +149,10 @@ async function change(request, message) {
     list = await request;
     render();
     if (message) toast(message);
+    return true;
   } catch (err) {
     toast(err.message, 'error');
+    return false;
   }
 }
 

@@ -59,9 +59,8 @@ async function startCamera() {
     await startCodeScanner('reader', onDecode, onNoCode);
     document.getElementById('cam-status').textContent = 'Ready - barcode or QR code';
   } catch (err) {
-    showDenied(err && err.name === 'LibraryMissing'
-      ? 'The scanner did not load on this network. You can enter the code manually below.'
-      : 'Allow camera access in your browser settings, then reload this page to start scanning.');
+    // the same plain-words reason the staff pages give: no camera, camera busy, permission, no library
+    showDenied(cameraHelp(err, 'enter the code manually below'));
   }
 }
 

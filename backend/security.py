@@ -1,4 +1,5 @@
 """Security helpers: login lockout, Google sign-in check, browser security headers."""
+import hmac
 import threading
 import time
 
@@ -11,8 +12,10 @@ def client_ip():
 
 
 class LoginGuard:
-    """Stops password guessing. Wrong passwords are counted per email address and per IP
-    address; after too many within the lock window that email (or IP) has to wait.
+    """Stops password guessing. Wrong passwords are counted per (email, network address) pair and per
+    network address; after too many within the lock window that pair (or address) has to wait.
+    Not per email alone: then anyone could lock the admin out from anywhere by typing wrong passwords
+    for the admin's address. Someone guessing from their own network only locks themselves.
     Kept in memory: a server restart forgets the counts, which is fine for this purpose."""
 
     IP_FACTOR = 4      # a whole campus or office shares one IP, so the IP limit is 4x the email limit
@@ -39,7 +42,8 @@ class LoginGuard:
         now = time.time()
         with self._lock:
             waits = []
-            for key, allowed in ((f"email:{email}", limit), (f"ip:{client_ip()}", limit * self.IP_FACTOR)):
+            ip = client_ip()
+            for key, allowed in ((f"email:{email}|ip:{ip}", limit), (f"ip:{ip}", limit * self.IP_FACTOR)):
                 stamps = self._recent(key, window, now)
                 if len(stamps) >= allowed:
                     waits.append(window - (now - stamps[-allowed]))
@@ -48,12 +52,13 @@ class LoginGuard:
     def failed(self, email):
         now = time.time()
         with self._lock:
-            for key in (f"email:{email}", f"ip:{client_ip()}"):
+            ip = client_ip()
+            for key in (f"email:{email}|ip:{ip}", f"ip:{ip}"):
                 self._fails.setdefault(key, []).append(now)
 
     def succeeded(self, email):
         with self._lock:
-            self._fails.pop(f"email:{email}", None)
+            self._fails.pop(f"email:{email}|ip:{client_ip()}", None)
 
 
 login_guard = LoginGuard()
@@ -127,7 +132,8 @@ class RateLimiter:
         now = time.time()
         ip = client_ip()
         rules = []
-        if request.headers.get("X-Device-Key"):                     # the Raspberry Pi
+        sent_key = request.headers.get("X-Device-Key", "")
+        if sent_key and hmac.compare_digest(sent_key.encode(), cfg["DEVICE_KEY"].encode()):   # the real Pi
             rules.append((f"dev:{ip}", 600, 60))
         else:
             if request.method == "POST" and request.path == "/api/auth/register":
@@ -164,7 +170,7 @@ def add_security_headers(response):
         h["Cache-Control"] = f"public, max-age={STATIC_CACHE_SECONDS}"   # URL has ?v=<time>
     elif path.startswith("/api/"):
         h["Cache-Control"] = "no-store"                         # personal data: never cache
-    elif path.endswith((".css", ".js", ".svg", ".png", ".ico")) and request.args.get("v"):
+    elif path.endswith((".css", ".js", ".svg", ".png", ".ico", ".woff2")) and request.args.get("v"):
         # pages link "js/app.js?v=2.5": the browser keeps it for a week; a new version
         # number in the link makes it fetch the new file.
         h["Cache-Control"] = f"public, max-age={STATIC_CACHE_SECONDS}"

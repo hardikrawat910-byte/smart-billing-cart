@@ -84,7 +84,7 @@ async function load() {
       a.click();
     };
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.status === 404 ? "We couldn't find this order." : err.message)}</p>`;
+    main.innerHTML = err.status === 404 ? '<p class="card small muted">We couldn\'t find this order.</p>' : errorCard(err);
   }
 }
 load();

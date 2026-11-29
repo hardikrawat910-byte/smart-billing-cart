@@ -3,6 +3,7 @@ renderNav('user');
 let products = [];
 let productFilter = 'all';
 let editingId = null;
+let stockOriginal = null;       // the stock the edit form showed when it was opened
 let hwTimer = null;
 
 const REASONS = {
@@ -17,6 +18,8 @@ function init() {
   api('/api/health').then((h) => document.body.classList.toggle('no-scale', !h.scale)).catch(() => {});
   if (!Auth.require()) return;
   if (!Auth.isAdmin()) {
+    document.getElementById('head-action').innerHTML = '<a class="btn btn-outline btn-sm" href="profile.html">Back</a>';
+    document.getElementById('subtitle').textContent = '';
     document.getElementById('main').innerHTML = '<div class="card small muted center">This page is for admin accounts only.</div>';
     return;
   }
@@ -56,7 +59,11 @@ function showTab(name) {
 let dash = null;
 let chartWatch = null;
 
-function rupees(n) { return '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN'); }
+// Whole rupees when the amount is whole, otherwise with paise - so parts always add up to their total.
+function rupees(n) {
+  const v = Math.round(Number(n || 0) * 100) / 100;
+  return Number.isInteger(v) ? '₹' + v.toLocaleString('en-IN') : money(v);
+}
 function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
 
 async function loadDashboard() {
@@ -73,7 +80,7 @@ async function loadDashboard() {
     renderDashboard(dash);
     reveal(el);
   } catch (err) {
-    el.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    el.innerHTML = `${errorCard(err)}`;
   }
   el.classList.remove('is-refreshing');
 }
@@ -344,7 +351,7 @@ async function loadProducts() {
     products = (await api('/api/admin/products')).products;
     renderProducts();
   } catch (err) {
-    el.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    el.innerHTML = `${errorCard(err)}`;
   }
 }
 
@@ -451,6 +458,9 @@ function setupForm() {
     e.preventDefault();
     form.querySelectorAll('.field-error').forEach((el) => { el.textContent = ''; });
     const body = Object.fromEntries(new FormData(form).entries());
+    // Sales may happen while the form is open: send the stock we started from, so an untouched
+    // stock field never puts sold items back (the server leaves stock alone when it's unchanged).
+    if (editingId && stockOriginal !== null) body.stock_original = String(stockOriginal);
     const save = document.getElementById('form-save');
     setBusy(save, true);
     try {
@@ -478,6 +488,10 @@ function setupForm() {
         const el = form.querySelector(`.field-error[data-for="${key}"]`);
         if (el) el.textContent = msg;
       });
+      if (err.status === 409 && typeof err.data.stock === 'number') {
+        stockOriginal = err.data.stock;                   // now based on the real count
+        document.getElementById('f-stock').value = err.data.stock;
+      }
       toast(err.message, 'error');
     }
     setBusy(save, false);
@@ -530,6 +544,7 @@ function openForm(p) {
   set('f-price', p && p.price);
   set('f-mrp', p && p.mrp);
   set('f-stock', p ? p.stock : 0);
+  stockOriginal = p ? p.stock : null;
   set('f-qr', p && p.qr_code);
   set('f-image', p && p.image_url);
   set('f-desc', p && p.description);
@@ -648,7 +663,7 @@ async function loadFlags() {
       ? `<ul class="list">${flags.map(flagRow).join('')}</ul>`
       : '<p class="card small muted center">No flagged scans. Every scan so far matched its weight and camera checks.</p>';
   } catch (err) {
-    el.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    el.innerHTML = `${errorCard(err)}`;
   }
 }
 
@@ -712,7 +727,7 @@ async function loadOrders() {
           </a></li>`).join('')}</ul>`
       : '<p class="card small muted center">No orders yet.</p>';
   } catch (err) {
-    el.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    el.innerHTML = `${errorCard(err)}`;
   }
 }
 
@@ -890,7 +905,9 @@ async function refreshHardware() {
       <dt>Answered from memory</dt><dd>${rate} (${c.hits} of ${c.hits + c.misses})</dd>
       <dt>Read from MySQL</dt><dd>${c.misses} time${c.misses === 1 ? '' : 's'}</dd>
       <dt>Copy age</dt><dd>${c.age_sec == null ? '-' : ago(c.age_sec)} (refresh every ${Math.round(c.refresh_every_sec / 60)} min)</dd>
-      <dt>Last cleared</dt><dd>${esc(c.last_cleared_because)}</dd>`;
+      <dt>Last cleared</dt><dd>${esc(c.last_cleared_because)}</dd>
+      ${sys.network ? `<dt>Your address as the server sees it</dt><dd class="mono">${esc(sys.network.your_address || '-')}</dd>
+      <dt>Proxy hops trusted</dt><dd>${sys.network.proxy_hops} <span class="muted xs">(X-Forwarded-For: ${esc(sys.network.x_forwarded_for || 'none')})</span></dd>` : ''}`;
   } catch (e) { /* ignore polling errors */ }
 }
 

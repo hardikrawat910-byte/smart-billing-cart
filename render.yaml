@@ -7,9 +7,13 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r backend/requirements.txt
-    # seed.py is safe to run on every start: it only creates what is missing.
-    startCommand: cd backend && python seed.py && gunicorn app:app --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT
-    healthCheckPath: /api/health
+    # seed.py is safe to run on every start: it only creates what is missing. "--soft": if MySQL is
+    # down it says so in the log and the web server starts anyway (it finishes the setup by itself once
+    # the database answers), so visitors get a clear "database not answering" message, not a dead site.
+    startCommand: cd backend && python seed.py --soft && gunicorn app:app --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT
+    # Render restarts the server when this fails, so it only asks "is the web process running?".
+    # /api/health (database included) is the one to watch: it answers 503 when MySQL is down.
+    healthCheckPath: /api/health/live
     envVars:
       - key: DB_HOST            # Aiven > your MySQL service > Overview > Host
         sync: false
@@ -35,11 +39,15 @@ services:
         generateValue: true
       - key: DEVICE_KEY         # the Raspberry Pi sends this in X-Device-Key
         generateValue: true
-      - key: ADMIN_EMAIL
-        value: admin@smartcart.local
+      - key: ADMIN_EMAIL        # use an address that is not published in the README
+        sync: false
       - key: HARDWARE_MODE      # starting value; change it later on Admin > Hardware
         value: "off"
       - key: WALLET_WELCOME_AMOUNT   # demo money for every new account (0 = top up at the counter)
         value: "0"
       - key: FLASK_DEBUG
         value: "0"
+      - key: PROXY_HOPS         # proxies in front of the app; check Admin > Hardware > "Your address" once live
+        value: "1"
+      - key: REGISTER_PER_HOUR  # new accounts per hour from one network address (a whole campus Wi-Fi)
+        value: "200"

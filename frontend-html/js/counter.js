@@ -17,10 +17,10 @@ function tokenCard(t, { big = false } = {}) {
     : (t.status === 'paid' ? `paid by ${t.method === 'upi' ? 'UPI' : 'cash'} &middot; ${esc(t.confirmed_by || '')}` : 'cancelled by the customer');
   return `<div class="card ${big ? 'exit-result ' + (pending ? 'is-warn' : (t.status === 'paid' ? 'is-ok' : 'is-bad')) : ''}" style="${big ? '' : 'padding:12px;margin-bottom:10px'}">
     <div class="row between" style="align-items:flex-start">
-      <div style="text-align:left"><p class="small" style="font-weight:700">${esc(t.user_name || '')}</p>
+      <div class="wrap-any" style="text-align:left"><p class="small" style="font-weight:700">${esc(t.user_name || '')}</p>
         <p class="xs muted">${esc(t.user_email || '')} &middot; wallet ${money(t.user_balance)}</p>
         <p class="xs muted"><span class="mono">${esc(t.number)}</span> &middot; ${statusText}</p></div>
-      <p style="font-size:${big ? '1.5rem' : '1.1rem'};font-weight:800" class="tabular">${money(t.amount)}</p>
+      <p style="font-size:${big ? '1.5rem' : '1.1rem'};font-weight:800;flex-shrink:0" class="tabular">${money(t.amount)}</p>
     </div>
     ${pending && big && shopUpi ? `<div class="upi-pay">
       <div class="qr-box" id="upi-qr"></div>
@@ -32,20 +32,24 @@ function tokenCard(t, { big = false } = {}) {
   </div>`;
 }
 
-async function lookup(code, { fromPi = false } = {}) {
+async function lookup(code, { fromPi = false, recheck = false } = {}) {
   busy = true;
   working(true);
   try {
     const { topup, scanned, upi } = await api('/api/counter/lookup', { method: 'POST', body: { code } });
     shopUpi = upi;
     const note = fromPi ? `<p class="xs" style="margin-bottom:6px;font-weight:700">${icon('camera', 13)} Read by the Pi camera just now</p>`
-      : (scanned ? '' : '<p class="xs muted" style="margin-bottom:6px">Typed number: check the name with the customer before taking money.</p>');
+      : recheck ? '<p class="xs" style="margin-bottom:6px;font-weight:700">Checked again with the server: this is the token\'s real state now.</p>'
+        : (scanned ? '' : '<p class="xs muted" style="margin-bottom:6px">Typed number: check the name with the customer before taking money.</p>');
     document.getElementById('result').innerHTML = note + tokenCard(topup, { big: true });
     const qr = document.getElementById('upi-qr');
     if (qr) drawQr(qr, upiLink(upi, topup.amount, `CartLess Checkout ${topup.number}`), 168).then((ok) => { if (!ok) qr.remove(); });
     document.getElementById('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
-    document.getElementById('result').innerHTML = `<div class="card exit-result is-bad"><p class="big">NOT A VALID TOKEN</p><p class="small">${esc(err.message)}</p></div>`;
+    document.getElementById('result').innerHTML = err.status
+      ? `<div class="card exit-result is-bad"><p class="big">NOT A VALID TOKEN</p><p class="small">${esc(err.message)}</p></div>`
+      : `<div class="card exit-result is-warn"><p class="big">NO ANSWER FROM THE SERVER</p><p class="small">${esc(err.message)}</p>
+          <button type="button" class="btn btn-sm" style="margin-top:10px" data-relookup="${esc(code)}">Try again</button></div>`;
   } finally {
     working(false);
     busy = false;
@@ -64,7 +68,13 @@ async function confirmTopup(btn) {
       <div class="sheet-icon">${icon('check', 24)}</div><p class="big">ADDED ${money(topup.amount)}</p>
       <p class="small">${esc(topup.user_name)} &middot; new balance ${money(transaction.balance_after)} &middot; <span class="mono">${esc(transaction.number)}</span></p></div>`;
   } catch (err) {
+    // Whatever went wrong (no connection, or another staff member confirmed it first), never leave
+    // dead buttons: show the token as the server has it now, with working buttons if still unpaid.
     toast(err.message, 'error');
+    document.querySelectorAll(`[data-confirm="${btn.dataset.confirm}"]`).forEach((b) => { b.disabled = false; });
+    setBusy(btn, false);
+    document.getElementById('pending').dataset.html = '';
+    await lookup(`T-${btn.dataset.confirm}`, { recheck: true });
   }
   refresh();
 }
@@ -72,6 +82,8 @@ async function confirmTopup(btn) {
 document.getElementById('main').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-confirm]');
   if (btn) confirmTopup(btn);
+  const again = e.target.closest('button[data-relookup]');
+  if (again && !busy) lookup(again.dataset.relookup);
 });
 
 function onDecode(text) {
@@ -104,6 +116,13 @@ async function startCamera() {
 async function refresh() {
   try {
     const o = await api('/api/counter/overview' + (piAfter === null ? '' : `?pi_after=${piAfter}`));
+    showRefreshError(null);
+    if (piAfter !== null && o.pi_last_id < piAfter) {
+      // the server restarted (its scan numbers start again at 1): catch up from the start
+      piAfter = 0;
+      refresh();
+      return;
+    }
     // a top-up token held under the Pi camera opens here by itself
     showPi(o.pi);
     if (!cameraDecided) {
@@ -126,13 +145,30 @@ async function refresh() {
       : '<p class="card small muted center">No tokens waiting.</p>');
     setHtml('recent', o.recent.length ? o.recent.map((t) => `<div class="txn">
         <span class="txn-icon">${icon(t.kind === 'payment' ? 'receipt' : 'wallet', 16)}</span>
-        <div class="grow"><p class="small" style="font-weight:600">${esc(t.user_name || '')}</p>
+        <div class="grow wrap-any"><p class="small" style="font-weight:600">${esc(t.user_name || '')}</p>
           <p class="xs muted">${esc(t.kind)}${t.method ? ' &middot; ' + esc(t.method) : ''} &middot; ${esc(fmtDate(t.created_at, true))}${t.order_number ? ' &middot; ' + esc(t.order_number) : ''}</p></div>
-        <p class="small tabular ${t.amount > 0 ? 'plus' : 'minus'}" style="font-weight:700">${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</p></div>`).join('')
+        <p class="small tabular ${t.amount > 0 ? 'plus' : 'minus'}" style="font-weight:700;flex-shrink:0">${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</p></div>`).join('')
       : '<p class="small muted center" style="padding:14px 0">No wallet activity yet.</p>');
   } catch (e) {
+    showRefreshError(e);
     if (!cameraDecided) { cameraDecided = true; startCamera(); }
   }
+}
+
+// A failed refresh must say so: otherwise the totals and the waiting list just stay on "-" forever.
+function showRefreshError(err) {
+  let el = document.getElementById('refresh-error');
+  if (!err) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('p');
+    el.id = 'refresh-error';
+    el.className = 'card small bad';
+    el.setAttribute('role', 'alert');
+    el.style.marginBottom = '12px';
+    const main = document.getElementById('main');
+    main.insertBefore(el, main.firstChild);
+  }
+  el.textContent = `Can't load the counter right now: ${err.message} Trying again every few seconds.`;
 }
 
 // What the Pi program is doing, in one line: is it there, and will a token held under its camera open here?
@@ -231,6 +267,7 @@ document.getElementById('reset-form').addEventListener('submit', async (e) => {
 function init() {
   if (!Auth.require()) return;
   if (!Auth.isAdmin()) {
+    document.getElementById('head-action').innerHTML = '';
     document.getElementById('main').innerHTML = '<div class="card small muted center">The wallet counter is for staff (admin) accounts only.</div>';
     return;
   }

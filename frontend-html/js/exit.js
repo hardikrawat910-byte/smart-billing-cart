@@ -42,7 +42,7 @@ function renderResult(data, source) {
   const o = data.order;
   const checks = (data.checks || []).map((c) => `<li><span>${esc(c.name)}<br><span class="muted xs">${esc(c.detail || '')}${c.at ? ' &middot; ' + esc(fmtDate(c.at, true)) : ''}</span></span>
       <span class="${c.skipped ? 'muted' : (c.ok ? 'ok' : 'bad')}">${c.skipped ? '&ndash;' : (c.ok ? '&#10003;' : '&#10007;')}</span></li>`).join('');
-  const who = o ? `<p class="small" style="font-weight:600">${esc(o.number)} &middot; ${esc(o.customer_name || '')} &middot; ${money(o.total_amount)}</p>
+  const who = o ? `<p class="small wrap-any" style="font-weight:600">${esc(o.number)} &middot; ${esc(o.customer_name || '')} &middot; ${money(o.total_amount)}</p>
       <p class="xs muted">Paid ${esc(fmtDate(o.created_at, true))}</p>` : '';
   const items = o ? `<p class="small" style="font-weight:600;margin-top:14px">Check the bag (${o.item_count} item${o.item_count === 1 ? '' : 's'})</p>
       <ul class="checks">${o.items.map((i) => `<li><span>${esc(i.name)}</span><span style="font-weight:700">&times; ${i.quantity}</span></li>`).join('')}</ul>` : '';
@@ -116,9 +116,9 @@ async function loadRecent() {
     const { orders } = await api('/api/exit/recent');
     document.getElementById('recent').innerHTML = orders.length
       ? orders.map((o) => `<li class="card row between" style="padding:10px 12px">
-          <span class="small"><b>${esc(o.number)}</b> &middot; ${esc(o.customer_name || '')}<br>
+          <span class="small grow wrap-any"><b>${esc(o.number)}</b> &middot; ${esc(o.customer_name || '')}<br>
           <span class="xs muted">${esc(fmtDate(o.exit_verified_at, true))} &middot; ${esc(o.exit_staff || '')}</span></span>
-          <span style="font-weight:600">${money(o.total_amount)}</span></li>`).join('')
+          <span style="font-weight:600;flex-shrink:0">${money(o.total_amount)}</span></li>`).join('')
       : '<li class="card small muted center">No customers checked out yet.</li>';
   } catch (e) { /* ignore */ }
 }
@@ -135,6 +135,7 @@ document.getElementById('manual-form').addEventListener('submit', (e) => {
 function init() {
   if (!Auth.require()) return;
   if (!Auth.isAdmin()) {
+    document.getElementById('head-action').innerHTML = '';
     document.getElementById('main').innerHTML = '<div class="card small muted center">The exit gate is for staff (admin) accounts only.</div>';
     return;
   }
@@ -179,13 +180,16 @@ async function pollGate() {
   lastDeviceCheck = Date.now();
   try {
     const s = await api('/api/hardware/status');
-    const pi = (s.devices_online || []).find((d) => d.startsWith('rpi'));
-    document.getElementById('gate-dot').className = 'dot ' + (pi ? 'on' : 'off');
-    document.getElementById('gate-text').textContent = pi
-      ? `Online (${pi}) - customers hold the bill QR under the Pi camera.`
-      : 'Pi not connected - scan bills with this phone below.';
+    // "online" is not enough: the Pi also says whether its camera is actually reading codes
+    const pi = s.pi && s.pi.online ? s.pi : null;
+    const reading = Boolean(pi && pi.reads_codes);
+    document.getElementById('gate-dot').className = 'dot ' + (reading ? 'on' : 'off');
+    document.getElementById('gate-text').textContent = !pi
+      ? 'Pi not connected - scan bills with this phone below.'
+      : (reading ? `Online (${pi.device_id}) - customers hold the bill QR under the Pi camera.`
+        : `Online (${pi.device_id}), but its camera is NOT reading bills (camera or qr is off in cart_agent.ini). Scan bills with this phone below.`);
     // On the Pi itself the camera is the Pi program's while it runs; otherwise use it here.
-    if (!cameraDecided) { cameraDecided = true; if (pi) piCameraNote(); else startCamera(); }
+    if (!cameraDecided) { cameraDecided = true; if (ON_PI && reading) piCameraNote(); else startCamera(); }
   } catch (e) {
     if (!cameraDecided) { cameraDecided = true; startCamera(); }
   }

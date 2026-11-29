@@ -17,7 +17,7 @@ async function load() {
     if (!main.dataset.loaded) reveal(main);
     main.dataset.loaded = '1';
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    main.innerHTML = `${errorCard(err)}`;
   }
 }
 

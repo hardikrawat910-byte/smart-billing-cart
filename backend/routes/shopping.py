@@ -10,7 +10,7 @@ from cache import products as product_cache
 from extensions import db
 from models import (HELP_REASONS, CartItem, HelpRequest, Order, OrderItem, Product, ShoppingListItem,
                     utcnow)
-from services import admin_required, error, json_body, login_required, to_int
+from services import admin_required, error, json_body, lock_user, login_required, to_int
 
 bp = Blueprint("shopping", __name__, url_prefix="/api")
 LIST_MAX = 60
@@ -46,7 +46,8 @@ def add_to_list(user):
     if product is None:
         return error("Product not found", 404)
     quantity = max(1, min(99, to_int(data.get("quantity"), 1) or 1))
-    row = ShoppingListItem.query.filter_by(user_id=user.id, product_id=product.id).first()
+    lock_user(user.id)                 # one list change at a time per shopper (no duplicate rows)
+    row = ShoppingListItem.query.filter_by(user_id=user.id, product_id=product.id).with_for_update().first()
     if row is None:
         if ShoppingListItem.query.filter_by(user_id=user.id).count() >= LIST_MAX:
             return error(f"Your list is full ({LIST_MAX} items). Tick some off first.", 409)
@@ -106,11 +107,13 @@ def list_from_order(user, order_id):
     order = Order.query.filter_by(id=order_id, user_id=user.id).first()
     if order is None:
         return error("Bill not found", 404)
+    lock_user(user.id)
     added = 0
     for item in order.items:
         if product_cache.get(item.product_id) is None:
             continue                       # no longer sold
-        row = ShoppingListItem.query.filter_by(user_id=user.id, product_id=item.product_id).first()
+        row = (ShoppingListItem.query.filter_by(user_id=user.id, product_id=item.product_id)
+               .with_for_update().first())
         if row is None:
             db.session.add(ShoppingListItem(user_id=user.id, product_id=item.product_id,
                                             quantity=min(99, item.quantity)))

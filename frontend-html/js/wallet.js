@@ -25,7 +25,7 @@ async function load(first) {
     if (before) announceChanges(before, data);
     render(first);
   } catch (err) {
-    main.innerHTML = `<p class="card small muted">${esc(err.message)}</p>`;
+    main.innerHTML = `${errorCard(err)}`;
   }
 }
 

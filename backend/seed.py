@@ -254,22 +254,17 @@ def upgrade_catalogue(db, Product, Setting):
     return added, moved
 
 
-def main():
-    try:
-        ensure_database()
-    except pymysql.err.OperationalError as exc:
-        sys.exit(f"Could not connect to MySQL: {exc}\n"
-                 "Check DB_HOST / DB_PORT / DB_USER / DB_PASSWORD (backend/.env, or the Render environment) "
-                 "and that the MySQL server is running. Online MySQL (Aiven) also needs DB_SSL=1.")
-
+def prepare_database(app, quiet=False):
+    """Creates the database and tables, adds new columns, the admin account and the catalogue.
+    Safe to run any number of times. Raises pymysql/SQLAlchemy errors if MySQL can't be reached."""
     from werkzeug.security import generate_password_hash
 
-    from app import app
     from extensions import db
     from models import Product, Setting, User
 
+    ensure_database()
     with app.app_context():
-        if "--reset" in sys.argv:
+        if "--reset" in sys.argv and not quiet:
             db.drop_all()
             print("Dropped all tables.")
         db.create_all()
@@ -287,12 +282,32 @@ def main():
                                 password_hash=generate_password_hash(password)))
             shown = f"{password}   <- made up now, write it down (or set ADMIN_PASSWORD)" if made_up \
                 else "(the ADMIN_PASSWORD you set)"
-            print(f"Created admin account: {email} / {shown}")
+            print(f"Created admin account: {email} / {shown}", flush=True)
         elif admin.role != "admin":
             admin.role = "admin"
 
         upgrade_catalogue(db, Product, Setting)
         db.session.commit()
+
+
+def main():
+    """python seed.py          set up the database; stops with an error if MySQL can't be reached.
+    python seed.py --soft   (used when the server starts on Render) never stops the start-up: if MySQL
+                            can't be reached it says so and the web server finishes the job by itself
+                            as soon as the database answers (see app.py, ensure_schema)."""
+    soft = "--soft" in sys.argv
+    from app import app
+    try:
+        prepare_database(app)
+    except Exception as exc:          # pymysql OperationalError, SQLAlchemy errors...
+        message = (f"Could not set up the MySQL database: {exc}\n"
+                   "Check DB_HOST / DB_PORT / DB_USER / DB_PASSWORD (backend/.env, or the Render environment) "
+                   "and that the MySQL server is running. Online MySQL (Aiven) also needs DB_SSL=1.")
+        if soft:
+            print("WARNING: " + message + "\nStarting the web server anyway; it will retry the database.",
+                  flush=True)
+            return
+        sys.exit(message)
     print("Database ready. Start the server with:  python app.py")
 
 
