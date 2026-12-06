@@ -605,53 +605,51 @@ def _csv_response(rows, header, name):
                                       headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@bp.get("/export/summary.csv")
-@admin_required
-def export_summary(user):
-    """Sales summary, one row per DAY (?by=day&days=30) or per MONTH (?by=month&months=12), in the shop's
-    time zone. Every period appears, also ones with no sales, so the sheet charts cleanly."""
-    by = request.args.get("by", "day")
-    if by not in ("day", "month"):
-        return error("by must be day or month", 422)
+def sales_report(by, count):
+    """Sales per DAY (last `count` days) or per MONTH (last `count` months) in the shop's time zone,
+    plus what each product sold in each period. Every period appears, also ones with no sales.
+    The CSV summary and the Reports charts both use this, so they always show the same numbers."""
+    from datetime import datetime as _dt
+    from models import gst_summary
     offset = timedelta(minutes=current_app.config["APP_UTC_OFFSET_MINUTES"])
     today = (utcnow() + offset).date()
     if by == "day":
-        count = max(1, min(366, to_int(request.args.get("days"), 30) or 30))
         periods = [(today - timedelta(days=i)).isoformat() for i in range(count - 1, -1, -1)]
         key = lambda local: local.date().isoformat()
     else:
-        count = max(1, min(36, to_int(request.args.get("months"), 12) or 12))
         y, m, periods = today.year, today.month, []
         for _ in range(count):
             periods.insert(0, f"{y:04d}-{m:02d}")
             y, m = (y, m - 1) if m > 1 else (y - 1, 12)
         key = lambda local: f"{local.year:04d}-{local.month:02d}"
-    start_local = (periods[0] + "-01") if by == "month" else periods[0]
-    from datetime import datetime as _dt
-    since = _dt.fromisoformat(start_local) - offset           # the first period's start, as UTC
+    since = _dt.fromisoformat(periods[0] + ("-01" if by == "month" else "")) - offset   # first period, as UTC
 
     zero = lambda: {"bills": set(), "items": 0, "sales": Decimal("0"), "taxable": Decimal("0"),
                     "gst": Decimal("0"), "cgst": Decimal("0"), "sgst": Decimal("0"), "saved": Decimal("0"),
                     "cash": Decimal("0"), "upi": Decimal("0"), "online": Decimal("0"), "no_gst": 0}
     acc = {p: zero() for p in periods}
+    products = {}                                    # product_id -> {"name", "qty", "sales", "by": {period: [qty, sales]}}
     lines = (db.session.query(Order, OrderItem).join(OrderItem, OrderItem.order_id == Order.id)
              .filter(Order.created_at >= since, Order.status == "completed").all())
-    from models import gst_summary
-    for order in {o.id: o for o, _ in lines}.values():         # CGST/SGST exactly as printed on each bill
+    per_bill = {}
+    for order, item in lines:
+        per_bill.setdefault(order.id, (order, []))[1].append(item)
+    for order, items in per_bill.values():           # CGST/SGST exactly as printed on each bill
         row = acc.get(key(order.created_at + offset))
         if row is not None:
-            g = gst_summary([(i.unit_price * i.quantity, i.gst_rate) for i in order.items])
+            g = gst_summary([(i.unit_price * i.quantity, i.gst_rate) for i in items])
             row["cgst"] += sum(Decimal(str(r["cgst"])) for r in g["rates"])
             row["sgst"] += sum(Decimal(str(r["sgst"])) for r in g["rates"])
     for order, item in lines:
-        row = acc.get(key(order.created_at + offset))
+        period = key(order.created_at + offset)
+        row = acc.get(period)
         if row is None:
             continue
         line = item.unit_price * item.quantity
         row["bills"].add(order.id)
         row["items"] += item.quantity
         row["sales"] += line
-        if item.gst_rate is None:                      # bills from before GST rates were recorded
+        if item.gst_rate is None:                    # bills from before GST rates were recorded
             row["no_gst"] += 1
         else:
             taxable, tax = gst_split(line, item.gst_rate)
@@ -659,11 +657,60 @@ def export_summary(user):
             row["gst"] += tax
         if item.unit_mrp is not None and item.unit_mrp > item.unit_price:
             row["saved"] += (item.unit_mrp - item.unit_price) * item.quantity
+        p = products.setdefault(item.product_id, {"name": item.product_name, "qty": 0, "sales": Decimal("0"), "by": {}})
+        p["qty"] += item.quantity
+        p["sales"] += line
+        cell = p["by"].setdefault(period, [0, Decimal("0")])
+        cell[0] += item.quantity
+        cell[1] += line
     for txn in WalletTransaction.query.filter(WalletTransaction.kind == "topup",
                                               WalletTransaction.created_at >= since).all():
         row = acc.get(key(txn.created_at + offset))
         if row is not None and txn.method in ("cash", "upi", "razorpay"):
             row["online" if txn.method == "razorpay" else txn.method] += txn.amount
+    return today, periods, acc, products
+
+
+def report_args():
+    """(by, count, problem) from ?by=day&days=30 or ?by=month&months=12."""
+    by = request.args.get("by", "day")
+    if by not in ("day", "month"):
+        return None, None, "by must be day or month"
+    if by == "day":
+        return by, max(1, min(366, to_int(request.args.get("days"), 30) or 30)), None
+    return by, max(1, min(36, to_int(request.args.get("months"), 12) or 12)), None
+
+
+@bp.get("/reports")
+@admin_required
+def reports(user):
+    """Charts on Admin > Reports: sales per day or month, and what each item sold (in total and per period)."""
+    by, count, problem = report_args()
+    if problem:
+        return error(problem, 422)
+    _, periods, acc, products = sales_report(by, count)
+    cats = dict(db.session.query(Product.id, Product.category).filter(Product.id.in_(products)).all()) if products else {}
+    items = sorted(({"product_id": pid, "name": p["name"], "category": cats.get(pid), "qty": p["qty"],
+                     "sales": float(p["sales"]),
+                     "by": {k: [v[0], float(v[1])] for k, v in p["by"].items()}}
+                    for pid, p in products.items()), key=lambda i: (-i["qty"], -i["sales"], i["name"]))
+    out = []
+    for k in periods:
+        r = acc[k]
+        out.append({"period": k, "bills": len(r["bills"]), "items": r["items"], "sales": float(r["sales"]),
+                    "gst": float(r["gst"]), "saved": float(r["saved"]), "no_gst_lines": r["no_gst"]})
+    return jsonify(by=by, periods=out, items=items)
+
+
+@bp.get("/export/summary.csv")
+@admin_required
+def export_summary(user):
+    """Sales summary, one row per DAY (?by=day&days=30) or per MONTH (?by=month&months=12), in the shop's
+    time zone. Every period appears, also ones with no sales, so the sheet charts cleanly."""
+    by, count, problem = report_args()
+    if problem:
+        return error(problem, 422)
+    today, periods, acc, _ = sales_report(by, count)
     out = []
     for p in periods:
         r = acc[p]
@@ -679,6 +726,21 @@ def export_summary(user):
               "Lines without GST rate (older bills)"]
     name = f"cartless-sales-by-{by}-{today:%Y%m%d}.csv"
     return _csv_response(out, header, name)
+
+
+@bp.get("/export/items.csv")
+@admin_required
+def export_items(user):
+    """Item-wise sales: one row per product, its total, then how many sold in each day or month."""
+    by, count, problem = report_args()
+    if problem:
+        return error(problem, 422)
+    today, periods, _, products = sales_report(by, count)
+    rows = sorted(products.values(), key=lambda p: (-p["qty"], p["name"]))
+    out = [[cell_text(p["name"]), p["qty"], f"{p['sales']:.2f}"] + [p["by"].get(k, [0])[0] for k in periods]
+           for p in rows]
+    return _csv_response(out, ["Item", "Sold (total)", "Sales (Rs)"] + periods,
+                         f"cartless-items-by-{by}-{today:%Y%m%d}.csv")
 
 
 @bp.get("/export/stock.csv")

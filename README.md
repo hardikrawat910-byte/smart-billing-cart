@@ -59,7 +59,8 @@ The Pi never accepts incoming connections. It only calls out to the server over 
 **For staff**
 - **Wallet counter:** scan a token, take cash or UPI, confirm. A token held under the Pi camera opens there by itself
 - **Exit gate:** live results from the Pi camera, plus phone scanning as a backup
-- **Admin dashboard:** today's sales, 7-day chart, best sellers, low stock with one-tap restock, flagged scans, CSV reports by day and by month (with GST), stock history
+- **Admin dashboard:** today's sales, 7-day chart, best sellers, low stock with one-tap restock, flagged scans, stock history
+- **Reports:** sales charts by day and by month, item-wise sales for any day or month, Excel downloads with GST
 - **GST on every bill:** prices include GST; bills break it down into CGST and SGST by rate
 - Help calls from shoppers appear with a beep; staff press "On my way"
 

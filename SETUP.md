@@ -165,8 +165,9 @@ items from the first version. It cannot be undone - press it once, just before a
 - `STORE_GSTIN` (optional) prints the shop's GSTIN on every bill.
 - **Stock history:** every sale, restock, edit and new product is logged with the stock level after it.
   The low-stock alert level is `LOW_STOCK_THRESHOLD` (default 5).
-- **Reports (Admin > Today):** daily summary (30 days), monthly summary (12 months), every bill line (30 days) and
-  stock history (30 days), all as CSV files. The summaries add up the GST from the bills, so their totals
+- **Reports (Admin > Reports):** charts of sales per day (last 30 days) or per month (last 12 months). Tap a day or
+  month to see what each item sold in it; sort by quantity or by money. The same numbers download for Excel:
+  sales per day/month, item sales per day/month, every bill line (30 days) and stock history (30 days). The summaries add up the GST from the bills, so their totals
   match the bills exactly. Bills made before GST rates existed are counted in a separate column.
 - Not built yet: returns. A refunded item is not put back into stock automatically; restock it by hand.
 

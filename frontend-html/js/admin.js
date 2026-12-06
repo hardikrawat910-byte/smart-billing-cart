@@ -32,7 +32,7 @@ function init() {
   setupQrDialog();
   HelpDesk.start();
   const newCode = param('new');           // from the Scan page: "Add this product"
-  showTab(newCode || param('tab') === 'products' ? 'products' : 'dashboard');
+  showTab(newCode || param('tab') === 'products' ? 'products' : param('tab') === 'reports' ? 'reports' : 'dashboard');
   loadFlagCount();
   if (newCode) {
     openForm(null);
@@ -45,9 +45,10 @@ function init() {
 
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  ['dashboard', 'products', 'flags', 'orders', 'hardware'].forEach((n) => { document.getElementById('tab-' + n).hidden = n !== name; });
+  ['dashboard', 'reports', 'products', 'flags', 'orders', 'hardware'].forEach((n) => { document.getElementById('tab-' + n).hidden = n !== name; });
   clearInterval(hwTimer);
   if (name === 'dashboard') loadDashboard();
+  if (name === 'reports') loadReports();
   if (name === 'products') loadProducts();
   if (name === 'flags') loadFlags();
   if (name === 'orders') loadOrders();
@@ -102,10 +103,7 @@ function renderDashboard(d) {
       <p class="small muted">${plural(t.orders, 'bill')} &middot; ${plural(t.items, 'item')}${t.orders ? ` &middot; average ${money(t.average_bill)}` : ''}</p>
       ${t.savings > 0 ? `<p class="xs saving-row" style="margin-top:6px">${icon('tag', 13)} Shoppers saved ${money(t.savings)} on offers today</p>` : ''}
       <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
-        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/summary.csv?by=day&amp;days=30">${icon('download', 14)} Daily summary (30 days)</button>
-        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/summary.csv?by=month&amp;months=12">${icon('download', 14)} Monthly summary (12 months)</button>
-        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/sales.csv?days=30">${icon('download', 14)} Every bill line (30 days)</button>
-        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/stock.csv?days=30">${icon('download', 14)} Stock history (30 days)</button>
+        <button type="button" class="btn btn-outline btn-sm" data-go="reports">${icon('chart', 14)} Daily &amp; monthly reports</button>
         ${t.help_open ? `<span class="small bad row" style="gap:4px;font-weight:600">${icon('hand', 14)} ${plural(t.help_open, 'shopper')} waiting for help</span>` : ''}
       </div>
     </div>
@@ -174,7 +172,6 @@ function renderDashboard(d) {
 
   el.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => showTab(b.dataset.go); });
   el.querySelectorAll('[data-restock]').forEach((b) => { b.onclick = () => restock(b); });
-  el.querySelectorAll('.csv-btn').forEach((b) => { b.onclick = () => downloadCsv(b); });
   setupReset();
   const box = document.getElementById('sales-chart');
   drawSalesChart(box, d.days);
@@ -259,58 +256,82 @@ function columnPath(x, top, w, base) {
 }
 
 function drawSalesChart(box, days) {
+  const last = days.length - 1;
+  drawColumns(box, days.map((d, i) => ({
+    value: d.revenue,
+    tick: dayName(d.date, i === last),
+    long: dayName(d.date, i === last, true),
+    sub: plural(d.orders, 'bill'),
+  })), { empty: 'No paid bills in the last 7 days yet.' });
+}
+
+// Column chart: one column per period, single series (Sales, in rupees).
+// cols: [{ value, tick, long, sub }]. opts: { empty, selected, onSelect, tickEvery }
+function drawColumns(box, cols, opts = {}) {
   const W = Math.max(260, Math.floor(box.clientWidth));
   const H = 196;
   const m = { top: 24, right: 4, bottom: 26, left: 50 };
   const pw = W - m.left - m.right;
   const ph = H - m.top - m.bottom;
-  const values = days.map((d) => d.revenue);
-  const max = Math.max(...values);
+  const values = cols.map((c) => c.value);
+  const max = Math.max(0, ...values);
   const { top, step } = niceScale(max);
   const base = m.top + ph;
   const y = (v) => base - (v / top) * ph;
-  const band = pw / days.length;
-  const bw = Math.min(24, Math.floor(band * 0.55));
-  const last = days.length - 1;
+  const band = pw / cols.length;
+  const gap = band >= 12 ? 0.45 : 0.25;                       // thin columns stay at least 2px apart
+  const bw = Math.max(2, Math.min(24, Math.floor(band * (1 - gap))));
+  const last = cols.length - 1;
+  const sel = opts.selected ?? null;
+  const every = opts.tickEvery || Math.max(1, Math.ceil(46 / band));   // keep tick labels from colliding
   const maxAt = values.indexOf(max);
-  // label only today's column and the best day (if it is not right next to today)
+  // value labels: the last column and the best one (when they are not side by side), plus the selected one
+  // a label sits above its column, so a taller column within 28px either side would run through it
+  const clear = (i) => values.every((v, j) => Math.abs(j - i) * band >= 28 || v <= values[i]);
   const labelled = new Set();
-  if (values[last] > 0) labelled.add(last);
-  if (max > 0 && (maxAt === last || last - maxAt >= 2)) labelled.add(maxAt);
+  if (max > 0) labelled.add(maxAt);
+  if (values[last] > 0 && last !== maxAt && Math.abs(last - maxAt) * band >= 56 && clear(last)) labelled.add(last);
+  if (sel != null && values[sel] > 0) { labelled.clear(); labelled.add(sel); }
 
-  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
+  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true" class="${sel != null ? 'has-sel' : ''}">`;
   for (let v = 0; v <= top + 1e-9; v += step) {
     const gy = Math.round(y(v)) + 0.5;
     svg += `<line class="${v === 0 ? 'base' : 'grid'}" x1="${m.left}" x2="${W - m.right}" y1="${gy}" y2="${gy}"/>`;
     svg += `<text class="tick" x="${m.left - 8}" y="${gy + 4}" text-anchor="end">${rupees(v)}</text>`;
   }
-  days.forEach((d, i) => {
+  cols.forEach((c, i) => {
     const cx = m.left + band * i + band / 2;
     const x = Math.round(cx - bw / 2);
-    if (d.revenue > 0) svg += `<path class="bar" data-i="${i}" d="${columnPath(x, y(d.revenue), bw, base)}"/>`;
-    svg += `<text class="tick${i === last ? ' strong' : ''}" x="${cx}" y="${H - 8}" text-anchor="middle">${esc(dayName(d.date, i === last))}</text>`;
-    if (labelled.has(i)) svg += `<text class="value" x="${cx}" y="${y(d.revenue) - 7}" text-anchor="middle">${rupees(d.revenue)}</text>`;
+    if (c.value > 0) svg += `<path class="bar${i === sel ? ' sel' : ''}" data-i="${i}" d="${columnPath(x, y(c.value), bw, base)}"/>`;
+    if ((last - i) % every === 0 || i === sel) {
+      svg += `<text class="tick${i === last || i === sel ? ' strong' : ''}" x="${Math.min(W - 18, Math.max(m.left + 10, cx))}" y="${H - 8}" text-anchor="middle">${esc(c.tick)}</text>`;
+    }
+    if (labelled.has(i)) {
+      const lx = Math.min(W - 24, Math.max(m.left + 24, cx));
+      svg += `<text class="value" x="${lx}" y="${y(c.value) - 7}" text-anchor="middle">${rupees(c.value)}</text>`;
+    }
   });
-  // hit targets: the whole day column, bigger than the bar
-  days.forEach((d, i) => {
-    const label = `${dayName(d.date, i === last, true)}: ${money(d.revenue)}, ${plural(d.orders, 'bill')}`;
-    svg += `<rect class="hit" data-i="${i}" x="${m.left + band * i}" y="${m.top}" width="${band}" height="${ph}" tabindex="0" role="img" aria-label="${esc(label)}"/>`;
+  // hit targets: the whole column, bigger than the bar
+  cols.forEach((c, i) => {
+    const label = `${c.long}: ${money(c.value)}, ${c.sub}`;
+    const role = opts.onSelect ? 'button' : 'img';
+    svg += `<rect class="hit${opts.onSelect ? ' pick' : ''}" data-i="${i}" x="${m.left + band * i}" y="${m.top}" width="${band}" height="${ph}" tabindex="0" role="${role}" aria-label="${esc(label)}"${opts.onSelect ? ` aria-pressed="${i === sel}"` : ''}/>`;
   });
   svg += '</svg>';
-  box.innerHTML = svg + (max > 0 ? '' : '<p class="chart-empty xs muted">No paid bills in the last 7 days yet.</p>')
+  box.innerHTML = svg + (max > 0 ? '' : `<p class="chart-empty xs muted">${esc(opts.empty || 'No sales yet.')}</p>`)
     + '<div class="chart-tip" role="tooltip" hidden><strong></strong><span></span></div>';
 
   const tip = box.querySelector('.chart-tip');
   const show = (i) => {
-    const d = days[i];
-    tip.querySelector('strong').textContent = money(d.revenue);
-    tip.querySelector('span').textContent = `${dayName(d.date, i === last, true)} · ${plural(d.orders, 'bill')}`;
+    const c = cols[i];
+    tip.querySelector('strong').textContent = money(c.value);
+    tip.querySelector('span').textContent = `${c.long} · ${c.sub}`;
     tip.hidden = false;
     box.querySelectorAll('.bar').forEach((b) => b.classList.toggle('hot', b.dataset.i === String(i)));
     const cx = m.left + band * i + band / 2;
     const tw = tip.offsetWidth;
     const th = tip.offsetHeight;
-    const above = y(d.revenue) - (labelled.has(i) ? 24 : 8);      // keep the value label visible
+    const above = y(c.value) - (labelled.has(i) ? 24 : 8);        // keep the value label visible
     if (above - th >= 0) {                                          // room above the column
       tip.style.transform = 'translate(-50%, -100%)';
       tip.style.left = `${Math.min(W - tw / 2, Math.max(tw / 2, cx))}px`;
@@ -319,7 +340,7 @@ function drawSalesChart(box, days) {
       tip.style.transform = 'none';
       const right = cx + bw / 2 + 8;
       tip.style.left = `${right + tw <= W ? right : Math.max(0, cx - bw / 2 - 8 - tw)}px`;
-      tip.style.top = `${Math.max(0, Math.min(base - th, y(d.revenue)))}px`;
+      tip.style.top = `${Math.max(0, Math.min(base - th, y(c.value)))}px`;
     }
   };
   const hide = () => { tip.hidden = true; box.querySelectorAll('.bar.hot').forEach((b) => b.classList.remove('hot')); };
@@ -329,7 +350,194 @@ function drawSalesChart(box, days) {
     r.addEventListener('focus', () => show(i));
     r.addEventListener('pointerleave', hide);
     r.addEventListener('blur', hide);
+    if (opts.onSelect) {
+      r.addEventListener('click', () => opts.onSelect(i));
+      r.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onSelect(i); } });
+    }
   });
+}
+
+/* ---------------- reports: sales by day or month, and what each item sold ---------------- */
+
+const report = { by: 'day', data: null, selected: null, sort: 'qty', showAll: false, watch: null };
+const REPORT_RANGE = { day: { param: 'days=30', span: 'last 30 days' }, month: { param: 'months=12', span: 'last 12 months' } };
+
+function periodName(key, by, long) {
+  if (by === 'month') {
+    const d = new Date(key + '-01T12:00:00');
+    return long ? d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+      : d.toLocaleDateString('en-IN', { month: 'short' }).slice(0, 3);          // "Sep", not "Sept": fits a phone
+  }
+  const d = new Date(key + 'T12:00:00');
+  return d.toLocaleDateString('en-IN', long ? { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+}
+
+async function loadReports() {
+  const el = document.getElementById('tab-reports');
+  if (!report.data) {
+    el.innerHTML = Skel.wrap(`<div class="card">${Skel.line(40, 30)}${Skel.line(28, 8)}${Skel.line(50, 40)}</div><div class="card" style="margin-top:12px;height:250px"></div>`);
+  } else {
+    el.classList.add('is-refreshing');
+  }
+  try {
+    report.data = await api(`/api/admin/reports?by=${report.by}&${REPORT_RANGE[report.by].param}`);
+    report.selected = null;
+    report.showAll = false;
+    renderReports();
+    reveal(el);
+  } catch (err) {
+    el.innerHTML = errorCard(err);
+  }
+  el.classList.remove('is-refreshing');
+}
+
+function renderReports() {
+  const el = document.getElementById('tab-reports');
+  const { by, data, selected } = report;
+  const periods = data.periods;
+  const sum = (k) => periods.reduce((a, p) => a + p[k], 0);
+  const total = { sales: sum('sales'), bills: sum('bills'), items: sum('items'), gst: sum('gst') };
+  const best = periods.reduce((a, p) => (p.sales > a.sales ? p : a), periods[0]);
+  const noun = by === 'day' ? 'day' : 'month';
+  const span = REPORT_RANGE[by].span;
+  const sel = selected != null ? periods[selected] : null;
+  const scope = sel ? periodName(sel.period, by, true) : span;
+
+  el.innerHTML = `
+    <div class="segmented two" role="group" aria-label="Report period">
+      <button type="button" data-by="day" class="${by === 'day' ? 'active' : ''}" aria-pressed="${by === 'day'}">Daily</button>
+      <button type="button" data-by="month" class="${by === 'month' ? 'active' : ''}" aria-pressed="${by === 'month'}">Monthly</button>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <p class="xs muted">Sales, ${span}</p>
+      <p class="hero-figure">${money(total.sales)}</p>
+      <p class="small muted">${plural(total.bills, 'bill')} &middot; ${plural(total.items, 'item')}${total.bills ? ` &middot; average ${money(total.sales / total.bills)}` : ''}</p>
+      <p class="xs muted" style="margin-top:4px">Includes GST of ${money(total.gst)}${best && best.sales > 0 ? ` &middot; best ${noun}: ${esc(periodName(best.period, by, true))}, ${money(best.sales)}` : ''}</p>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div class="row between" style="gap:8px;align-items:baseline">
+        <p class="small" style="font-weight:600">Sales per ${noun}</p>
+        ${sel ? '<button type="button" class="btn-link xs" id="clear-sel">Show all</button>' : ''}
+      </div>
+      <p class="xs muted">Paid bills, in rupees. Tap a ${noun} to see what sold that ${noun}.</p>
+      <div class="chart" id="report-chart"></div>
+      <details class="chart-table">
+        <summary class="xs">Show as a table</summary>
+        <table><thead><tr><th>${by === 'day' ? 'Day' : 'Month'}</th><th>Bills</th><th>Items</th><th>Sales</th><th>GST</th></tr></thead>
+          <tbody>${periods.slice().reverse().map((p) => `<tr><td>${esc(periodName(p.period, by, true))}</td><td>${p.bills}</td><td>${p.items}</td><td>${money(p.sales)}</td><td>${money(p.gst)}</td></tr>`).join('')}</tbody></table>
+      </details>
+    </div>
+
+    <div class="card" style="margin-top:12px" id="item-card">${itemCard(scope, sel)}</div>
+
+    <div class="card" style="margin-top:12px">
+      <p class="small" style="font-weight:600">${icon('download', 15)} Download for Excel</p>
+      <p class="xs muted">For your accountant: the same numbers as the charts, with CGST and SGST.</p>
+      <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/summary.csv?by=${by}&amp;${REPORT_RANGE[by].param}">Sales per ${noun}</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/items.csv?by=${by}&amp;${REPORT_RANGE[by].param}">Item sales per ${noun}</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/sales.csv?days=30">Every bill line (30 days)</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/stock.csv?days=30">Stock history (30 days)</button>
+      </div>
+    </div>`;
+
+  el.querySelectorAll('[data-by]').forEach((b) => {
+    b.onclick = () => { if (report.by !== b.dataset.by) { report.by = b.dataset.by; loadReports(); } };
+  });
+  el.querySelectorAll('.csv-btn').forEach((b) => { b.onclick = () => downloadCsv(b); });
+  const clear = document.getElementById('clear-sel');
+  if (clear) clear.onclick = () => selectPeriod(null);
+  bindItemCard();
+  drawReportChart();
+  const box = document.getElementById('report-chart');
+  if (report.watch) report.watch.disconnect();
+  if (window.ResizeObserver) {
+    let lastWidth = box.clientWidth;
+    report.watch = new ResizeObserver(() => {
+      if (box.isConnected && box.clientWidth !== lastWidth) { lastWidth = box.clientWidth; drawReportChart(); }
+    });
+    report.watch.observe(box);
+  }
+}
+
+function drawReportChart() {
+  const { by, data, selected } = report;
+  const last = data.periods.length - 1;
+  drawColumns(document.getElementById('report-chart'), data.periods.map((p, i) => ({
+    value: p.sales,
+    tick: by === 'day' && i === last ? 'Today' : periodName(p.period, by),
+    long: periodName(p.period, by, true),
+    sub: `${plural(p.bills, 'bill')} · ${plural(p.items, 'item')}`,
+  })), {
+    empty: `No paid bills in the ${REPORT_RANGE[by].span} yet.`,
+    selected,
+    onSelect: (i) => selectPeriod(report.selected === i ? null : i),
+    tickEvery: by === 'month' ? 1 : undefined,
+  });
+}
+
+function selectPeriod(i) {
+  report.selected = i;
+  report.showAll = false;
+  renderReports();
+  const target = document.getElementById(i == null ? 'report-chart' : 'item-card');
+  if (i != null && target.getBoundingClientRect().top > window.innerHeight * 0.75) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// What each item sold: in the whole range, or in the tapped day/month
+function itemCard(scope, sel) {
+  const key = sel ? sel.period : null;
+  const rows = report.data.items
+    .map((it) => (key ? { ...it, qty: (it.by[key] || [0, 0])[0], sales: (it.by[key] || [0, 0])[1] } : it))
+    .filter((it) => it.qty > 0)
+    .sort((a, b) => (report.sort === 'qty' ? b.qty - a.qty || b.sales - a.sales : b.sales - a.sales || b.qty - a.qty) || a.name.localeCompare(b.name));
+  const totalQty = rows.reduce((a, r) => a + r.qty, 0);
+  const totalSales = rows.reduce((a, r) => a + r.sales, 0);
+  const topVal = Math.max(1e-9, ...rows.map((r) => (report.sort === 'qty' ? r.qty : r.sales)));
+  const LIMIT = 10;
+  const shown = report.showAll ? rows : rows.slice(0, LIMIT);
+  return `
+    <div class="row between" style="gap:8px;align-items:baseline">
+      <p class="small" style="font-weight:600">What sold</p>
+      <div class="sort-toggle xs" role="group" aria-label="Sort items">
+        <button type="button" data-sort="qty" class="${report.sort === 'qty' ? 'active' : ''}" aria-pressed="${report.sort === 'qty'}">Most sold</button>
+        <button type="button" data-sort="sales" class="${report.sort === 'sales' ? 'active' : ''}" aria-pressed="${report.sort === 'sales'}">Most money</button>
+      </div>
+    </div>
+    <p class="xs muted">${esc(scope)} &middot; ${plural(rows.length, 'item')}, ${totalQty} sold, ${money(totalSales)}</p>
+    ${rows.length ? `<ol class="rank">${shown.map((it) => {
+      const v = report.sort === 'qty' ? it.qty : it.sales;
+      const share = totalSales > 0 ? Math.round((it.sales / totalSales) * 100) : 0;
+      return `<li><div class="row between" style="gap:10px"><span class="small truncate">${esc(it.name)}</span>
+          <span class="small tabular" style="font-weight:600;flex-shrink:0">${it.qty} sold</span></div>
+        <div class="row" style="gap:8px"><span class="rank-bar"><span style="width:${Math.max(3, Math.round((v / topVal) * 100))}%"></span></span>
+          <span class="xs muted tabular" style="flex-shrink:0">${money(it.sales)} &middot; ${share}%</span></div></li>`;
+    }).join('')}</ol>
+    ${rows.length > LIMIT ? `<button type="button" class="btn-link xs" id="items-more" style="margin-top:10px">${report.showAll ? 'Show top 10' : `Show all ${rows.length} items`}</button>` : ''}
+    <details class="chart-table">
+      <summary class="xs">Show as a table</summary>
+      <table><thead><tr><th>Item</th><th>Sold</th><th>Sales</th><th>Share</th></tr></thead>
+        <tbody>${rows.map((it) => `<tr><td>${esc(it.name)}</td><td>${it.qty}</td><td>${money(it.sales)}</td><td>${totalSales > 0 ? Math.round((it.sales / totalSales) * 100) : 0}%</td></tr>`).join('')}</tbody></table>
+    </details>`
+    : `<p class="xs muted" style="margin-top:6px">Nothing sold ${sel ? 'on this ' + (report.by === 'day' ? 'day' : 'month') : 'in this period'}.</p>`}`;
+}
+
+function bindItemCard() {
+  const card = document.getElementById('item-card');
+  card.querySelectorAll('[data-sort]').forEach((b) => {
+    b.onclick = () => { report.sort = b.dataset.sort; refreshItemCard(); };
+  });
+  const more = document.getElementById('items-more');
+  if (more) more.onclick = () => { report.showAll = !report.showAll; refreshItemCard(); };
+}
+
+function refreshItemCard() {
+  const { by, data, selected } = report;
+  const sel = selected != null ? data.periods[selected] : null;
+  document.getElementById('item-card').innerHTML = itemCard(sel ? periodName(sel.period, by, true) : REPORT_RANGE[by].span, sel);
+  bindItemCard();
 }
 
 function setupReset() {

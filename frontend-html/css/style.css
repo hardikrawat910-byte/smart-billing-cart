@@ -126,6 +126,8 @@ textarea.input { height: auto; min-height: 90px; padding: 10px 14px; resize: ver
 .tabs.four { grid-template-columns: repeat(4, 1fr); }
 .tabs.five { grid-template-columns: repeat(5, auto); }
 .tabs.five .tab { padding: 8px 6px; font-size: .78rem; }
+.tabs.six { grid-template-columns: repeat(6, auto); }
+.tabs.six .tab { padding: 8px 4px; font-size: .74rem; }
 .tab { border: none; background: transparent; font: inherit; font-weight: 600; font-size: .8125rem; padding: 8px 4px; border-radius: 9px; color: var(--muted-foreground); cursor: pointer; }
 .tab.active { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px oklch(0 0 0 / .1); }
 
@@ -223,6 +225,7 @@ textarea.input { height: auto; min-height: 90px; padding: 10px 14px; resize: ver
 .dot.off { background: var(--destructive); }
 .segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--muted); padding: 4px; border-radius: 12px; margin-top: 10px; }
 .segmented button { border: none; background: transparent; font: inherit; font-size: .8125rem; font-weight: 600; padding: 8px 4px; border-radius: 9px; color: var(--muted-foreground); cursor: pointer; }
+.segmented.two { grid-template-columns: 1fr 1fr; margin-top: 0; }
 .segmented button.active { background: var(--primary); color: var(--primary-foreground); }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .8125rem; margin-top: 8px; }
 .kv dt { color: var(--muted-foreground); }
@@ -240,6 +243,8 @@ textarea.input { height: auto; min-height: 90px; padding: 10px 14px; resize: ver
 .chart .base { stroke: color-mix(in oklab, var(--foreground) 40%, var(--border)); stroke-width: 1; }
 .chart .bar { fill: var(--chart-1); transition: filter .15s; }
 .chart .bar.hot { filter: brightness(1.22); }
+.chart .has-sel .bar:not(.sel) { opacity: .35; }
+.chart .hit.pick { cursor: pointer; }
 .chart .tick { fill: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart .tick.strong { fill: var(--foreground); font-weight: 600; }
 .chart .value { fill: var(--foreground); font-size: 11px; font-weight: 700; }
@@ -451,6 +456,7 @@ dialog.modal::backdrop { background: oklch(0 0 0 / .4); }
 .no-scale .scale-only { display: none !important; }
 body:not(.no-scale) .scale-off-only { display: none !important; }
 .no-scale .tabs.five { grid-template-columns: repeat(4, auto); }
+.no-scale .tabs.six { grid-template-columns: repeat(5, auto); }
 .legal ul.team li { margin-bottom: 6px; }
 
 /* GST breakdown on the bill */
@@ -459,3 +465,8 @@ body:not(.no-scale) .scale-off-only { display: none !important; }
 .gst-table th, .gst-table td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--border); }
 .gst-table th:first-child, .gst-table td:first-child { text-align: left; }
 .gst-table tfoot td { font-weight: 700; border-bottom: none; }
+
+/* reports: item sort toggle */
+.sort-toggle { display: inline-flex; gap: 2px; background: var(--muted); padding: 2px; border-radius: 8px; flex-shrink: 0; }
+.sort-toggle button { border: none; background: transparent; font: inherit; font-weight: 600; padding: 4px 8px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
+.sort-toggle button.active { background: var(--card); color: var(--foreground); box-shadow: var(--shadow-soft); }
