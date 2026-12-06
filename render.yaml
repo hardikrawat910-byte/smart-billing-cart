@@ -29,6 +29,10 @@ services:
         sync: false
       - key: ADMIN_GOOGLE_EMAILS  # Google emails that become admin, comma separated. Optional.
         sync: false
+      - key: RAZORPAY_KEY_ID    # Razorpay TEST key id (rzp_test_...). Optional.
+        sync: false
+      - key: RAZORPAY_KEY_SECRET  # Razorpay TEST key secret. Optional.
+        sync: false
       - key: UPI_ID             # the shop's UPI ID (e.g. yourname@okaxis) for top-up QR codes. Optional.
         sync: false
       - key: DB_USER            # TiDB Cloud > Connect > User, WITH its prefix (e.g. 3xYzAbC.root); Aiven: avnadmin
