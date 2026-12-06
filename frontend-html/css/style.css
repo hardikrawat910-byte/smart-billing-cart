@@ -246,6 +246,7 @@ textarea.input { height: auto; min-height: 90px; padding: 10px 14px; resize: ver
 .chart .has-sel .bar:not(.sel) { opacity: .35; }
 .chart .hit.pick { cursor: pointer; }
 .chart .tick { fill: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .tick.tight { font-size: 9.5px; letter-spacing: -.3px; }
 .chart .tick.strong { fill: var(--foreground); font-weight: 600; }
 .chart .value { fill: var(--foreground); font-size: 11px; font-weight: 700; }
 .chart .hit { fill: transparent; cursor: default; outline: none; }

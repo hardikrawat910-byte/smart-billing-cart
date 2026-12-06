@@ -304,7 +304,7 @@ function drawColumns(box, cols, opts = {}) {
     const x = Math.round(cx - bw / 2);
     if (c.value > 0) svg += `<path class="bar${i === sel ? ' sel' : ''}" data-i="${i}" d="${columnPath(x, y(c.value), bw, base)}"/>`;
     if ((last - i) % every === 0 || i === sel) {
-      svg += `<text class="tick${i === last || i === sel ? ' strong' : ''}" x="${Math.min(W - 18, Math.max(m.left + 10, cx))}" y="${H - 8}" text-anchor="middle">${esc(c.tick)}</text>`;
+      svg += `<text class="tick${i === last || i === sel ? ' strong' : ''}${band < 30 ? ' tight' : ''}" x="${Math.min(W - 18, Math.max(m.left + 10, cx))}" y="${H - 8}" text-anchor="middle">${esc(c.tick)}</text>`;
     }
     if (labelled.has(i)) {
       const lx = Math.min(W - 24, Math.max(m.left + 24, cx));
