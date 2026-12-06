@@ -452,3 +452,10 @@ dialog.modal::backdrop { background: oklch(0 0 0 / .4); }
 body:not(.no-scale) .scale-off-only { display: none !important; }
 .no-scale .tabs.five { grid-template-columns: repeat(4, auto); }
 .legal ul.team li { margin-bottom: 6px; }
+
+/* GST breakdown on the bill */
+.gst-details summary { cursor: pointer; color: var(--muted-foreground, #6b7588); }
+.gst-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+.gst-table th, .gst-table td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.gst-table th:first-child, .gst-table td:first-child { text-align: left; }
+.gst-table tfoot td { font-weight: 700; border-bottom: none; }

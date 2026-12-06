@@ -13,7 +13,7 @@ from config import APP_VERSION
 from extensions import db
 from alerts import refresh_alerts
 from models import (CartAlert, CartItem, FlaggedTransaction, HardwareReading, HelpRequest, OnlinePayment, Order,
-                    OrderItem, Product, ShoppingListItem,
+                    OrderItem, Product, ShoppingListItem, StockMovement, cgst_sgst, gst_split,
                     ProductImage, TopupRequest, User, WalletTransaction, utcnow)
 from routes.cart import add_to_cart
 from services import (HEX_RE, MODES, admin_required, clean_code, code_variants, error, gtin_check_ok,
@@ -22,6 +22,14 @@ from services import (HEX_RE, MODES, admin_required, clean_code, code_variants, 
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 MAX_STOCK = 1_000_000
+
+
+def record_stock(product, before, reason, staff=None, order_id=None):
+    """Logs a stock change (after it is applied). Caller commits."""
+    change = (product.stock or 0) - (before or 0)
+    if change or reason == "new":
+        db.session.add(StockMovement(product_id=product.id, change=change, stock_after=product.stock,
+                                     reason=reason, staff_id=staff.id if staff else None, order_id=order_id))
 
 
 def parse_product(data, partial=False):
@@ -64,6 +72,10 @@ def parse_product(data, partial=False):
     decimal("mrp")
     decimal("weight_min_g")
     decimal("weight_max_g")
+    if not partial or "gst_rate" in data:
+        decimal("gst_rate")
+        if fields.get("gst_rate") is not None and fields["gst_rate"] > 100:
+            errors["gst_rate"] = "GST is a percentage: 0, 5, 18 or 40"
 
     # one code per product: the barcode number on the pack, or the text of our QR label
     code = clean_code(fields.get("qr_code"))
@@ -123,6 +135,9 @@ def apply_product(product, data):
     if clash:
         return error(f"That code is already used by {clash.name}", 409,
                      fields={"qr_code": f"Already used by {clash.name}"})
+    if not editing and fields.get("gst_rate") is None:
+        from store import default_gst_rate          # a new product without a rate gets its section's default
+        fields["gst_rate"] = Decimal(default_gst_rate(fields.get("name"), fields.get("category")))
     for key, value in fields.items():
         setattr(product, key, value)
     return None
@@ -163,6 +178,8 @@ def create_product(user):
         return problem
     db.session.add(product)
     try:
+        db.session.flush()
+        record_stock(product, 0, "new", staff=user)
         db.session.commit()
     except IntegrityError:            # the same code saved twice at the same moment
         db.session.rollback()
@@ -179,10 +196,12 @@ def update_product(user, product_id):
                .with_for_update().populate_existing().first())      # same lock as checkout
     if product is None:
         return error("Product not found", 404)
+    before = product.stock
     problem = apply_product(product, json_body())
     if problem:
         db.session.rollback()
         return problem
+    record_stock(product, before, "edit", staff=user)
     try:
         db.session.commit()
     except IntegrityError:
@@ -479,7 +498,8 @@ def dashboard(user):
                           .join(Order, Order.id == OrderItem.order_id)
                           .filter(Order.created_at >= today, Order.status == "completed",
                                   OrderItem.unit_mrp.isnot(None)).scalar())
-    low_stock = (Product.query.filter(Product.deleted_at.is_(None), Product.status == "published", Product.stock <= 5)
+    low_stock = (Product.query.filter(Product.deleted_at.is_(None), Product.status == "published",
+                                      Product.stock <= current_app.config["LOW_STOCK_THRESHOLD"])
                  .order_by(Product.stock).limit(8).all())
     return jsonify(
         today={"revenue": revenue_today, "orders": count_today, "items": items_today,
@@ -499,6 +519,7 @@ def dashboard(user):
         wallet={"total_balance": money(db.session.query(func.sum(User.wallet_balance)).scalar()),
                 "pending_topups": TopupRequest.query.filter_by(status="pending").count()},
         low_stock=[{"id": p.id, "name": p.name, "stock": p.stock} for p in low_stock],
+        low_stock_threshold=current_app.config["LOW_STOCK_THRESHOLD"],
         hardware_mode=hardware_mode(),
     )
 
@@ -520,7 +541,9 @@ def restock(user, product_id):
     if product.stock + add > MAX_STOCK:
         db.session.rollback()
         return error(f"Stock can't go above {MAX_STOCK:,}", 422)
+    before = product.stock
     product.stock += add
+    record_stock(product, before, "restock", staff=user)
     db.session.commit()
     cache.products.clear("admin restocked a product")
     return jsonify(product=product.to_dict(admin=True))
@@ -549,19 +572,136 @@ def export_sales(user):
     out.write("\ufeff")                                  # so Excel reads the rupee sign right
     w = csv.writer(out)
     w.writerow(["Bill", "Date", "Time", "Customer", "Email", "Item", "Qty", "Price (Rs)", "MRP (Rs)",
-                "Line total (Rs)", "Saved (Rs)", "Paid by", "Exited"])
+                "Line total (Rs)", "GST %", "Taxable value (Rs)", "CGST (Rs)", "SGST (Rs)", "Saved (Rs)",
+                "Paid by", "Exited"])
     for order, item, customer in rows:
         local = order.created_at + offset
         saved = (item.unit_mrp - item.unit_price) * item.quantity if item.unit_mrp else 0
+        line = item.unit_price * item.quantity
+        taxable, tax = gst_split(line, item.gst_rate)
+        cgst, sgst = cgst_sgst(tax)
+        has_gst = item.gst_rate is not None
         w.writerow([f"SC-{order.id:06d}", local.strftime("%Y-%m-%d"), local.strftime("%H:%M"),
                     cell(customer.full_name), cell(customer.email), cell(item.product_name), item.quantity,
                     f"{item.unit_price:.2f}", f"{item.unit_mrp:.2f}" if item.unit_mrp else "",
-                    f"{item.unit_price * item.quantity:.2f}", f"{saved:.2f}",
+                    f"{line:.2f}", f"{float(item.gst_rate):g}" if has_gst else "",
+                    f"{taxable:.2f}" if has_gst else "", f"{cgst:.2f}" if has_gst else "",
+                    f"{sgst:.2f}" if has_gst else "", f"{saved:.2f}",
                     f"wallet W-{order.payment_ref:06d}" if order.payment_ref else (order.payment_method or ""),
                     "yes" if order.exit_verified_at else "no"])
     name = f"smartcart-sales-{(utcnow() + offset):%Y%m%d}.csv"
     return current_app.response_class(out.getvalue(), mimetype="text/csv",
                                       headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _csv_response(rows, header, name):
+    import csv
+    out = io.StringIO()
+    out.write("\ufeff")                                  # so Excel reads the rupee sign right
+    w = csv.writer(out)
+    w.writerow(header)
+    w.writerows(rows)
+    return current_app.response_class(out.getvalue(), mimetype="text/csv",
+                                      headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@bp.get("/export/summary.csv")
+@admin_required
+def export_summary(user):
+    """Sales summary, one row per DAY (?by=day&days=30) or per MONTH (?by=month&months=12), in the shop's
+    time zone. Every period appears, also ones with no sales, so the sheet charts cleanly."""
+    by = request.args.get("by", "day")
+    if by not in ("day", "month"):
+        return error("by must be day or month", 422)
+    offset = timedelta(minutes=current_app.config["APP_UTC_OFFSET_MINUTES"])
+    today = (utcnow() + offset).date()
+    if by == "day":
+        count = max(1, min(366, to_int(request.args.get("days"), 30) or 30))
+        periods = [(today - timedelta(days=i)).isoformat() for i in range(count - 1, -1, -1)]
+        key = lambda local: local.date().isoformat()
+    else:
+        count = max(1, min(36, to_int(request.args.get("months"), 12) or 12))
+        y, m, periods = today.year, today.month, []
+        for _ in range(count):
+            periods.insert(0, f"{y:04d}-{m:02d}")
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+        key = lambda local: f"{local.year:04d}-{local.month:02d}"
+    start_local = (periods[0] + "-01") if by == "month" else periods[0]
+    from datetime import datetime as _dt
+    since = _dt.fromisoformat(start_local) - offset           # the first period's start, as UTC
+
+    zero = lambda: {"bills": set(), "items": 0, "sales": Decimal("0"), "taxable": Decimal("0"),
+                    "gst": Decimal("0"), "cgst": Decimal("0"), "sgst": Decimal("0"), "saved": Decimal("0"),
+                    "cash": Decimal("0"), "upi": Decimal("0"), "online": Decimal("0"), "no_gst": 0}
+    acc = {p: zero() for p in periods}
+    lines = (db.session.query(Order, OrderItem).join(OrderItem, OrderItem.order_id == Order.id)
+             .filter(Order.created_at >= since, Order.status == "completed").all())
+    from models import gst_summary
+    for order in {o.id: o for o, _ in lines}.values():         # CGST/SGST exactly as printed on each bill
+        row = acc.get(key(order.created_at + offset))
+        if row is not None:
+            g = gst_summary([(i.unit_price * i.quantity, i.gst_rate) for i in order.items])
+            row["cgst"] += sum(Decimal(str(r["cgst"])) for r in g["rates"])
+            row["sgst"] += sum(Decimal(str(r["sgst"])) for r in g["rates"])
+    for order, item in lines:
+        row = acc.get(key(order.created_at + offset))
+        if row is None:
+            continue
+        line = item.unit_price * item.quantity
+        row["bills"].add(order.id)
+        row["items"] += item.quantity
+        row["sales"] += line
+        if item.gst_rate is None:                      # bills from before GST rates were recorded
+            row["no_gst"] += 1
+        else:
+            taxable, tax = gst_split(line, item.gst_rate)
+            row["taxable"] += taxable
+            row["gst"] += tax
+        if item.unit_mrp is not None and item.unit_mrp > item.unit_price:
+            row["saved"] += (item.unit_mrp - item.unit_price) * item.quantity
+    for txn in WalletTransaction.query.filter(WalletTransaction.kind == "topup",
+                                              WalletTransaction.created_at >= since).all():
+        row = acc.get(key(txn.created_at + offset))
+        if row is not None and txn.method in ("cash", "upi", "razorpay"):
+            row["online" if txn.method == "razorpay" else txn.method] += txn.amount
+    out = []
+    for p in periods:
+        r = acc[p]
+        cgst, sgst = r["cgst"], r["sgst"]
+        bills = len(r["bills"])
+        out.append([p, bills, r["items"], f"{r['sales']:.2f}", f"{(r['sales'] / bills if bills else 0):.2f}",
+                    f"{r['taxable']:.2f}", f"{cgst:.2f}", f"{sgst:.2f}", f"{r['gst']:.2f}",
+                    f"{r['saved']:.2f}", f"{r['cash']:.2f}", f"{r['upi']:.2f}", f"{r['online']:.2f}",
+                    r["no_gst"] or ""])
+    header = ["Day" if by == "day" else "Month", "Bills", "Items", "Sales (Rs)", "Average bill (Rs)",
+              "Taxable value (Rs)", "CGST (Rs)", "SGST (Rs)", "Total GST (Rs)", "Saved on offers (Rs)",
+              "Top-ups cash (Rs)", "Top-ups UPI at counter (Rs)", "Top-ups online (Rs)",
+              "Lines without GST rate (older bills)"]
+    name = f"cartless-sales-by-{by}-{today:%Y%m%d}.csv"
+    return _csv_response(out, header, name)
+
+
+@bp.get("/export/stock.csv")
+@admin_required
+def export_stock(user):
+    """Stock history: every sale, restock and edit with the count after it (?days=30)."""
+    days = max(1, min(366, to_int(request.args.get("days"), 30) or 30))
+    since = local_day_start(days - 1)
+    offset = timedelta(minutes=current_app.config["APP_UTC_OFFSET_MINUTES"])
+    rows = (StockMovement.query.filter(StockMovement.created_at >= since)
+            .order_by(StockMovement.id).all())
+    staff = {u.id: u.full_name for u in User.query.filter(User.id.in_({m.staff_id for m in rows if m.staff_id})).all()}
+    out = [[(m.created_at + offset).strftime("%Y-%m-%d %H:%M"), cell_text(m.product.name if m.product else m.product_id),
+            m.reason, m.change, m.stock_after, f"SC-{m.order_id:06d}" if m.order_id else "",
+            cell_text(staff.get(m.staff_id, ""))] for m in rows]
+    return _csv_response(out, ["When", "Product", "Reason", "Change", "Stock after", "Bill", "Staff"],
+                         f"cartless-stock-{(utcnow() + offset):%Y%m%d}.csv")
+
+
+def cell_text(value):
+    """Exported text stays text in Excel/Sheets (a leading = + - @ would run as a formula)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 # ---------------- reset for demo ----------------
@@ -580,7 +720,8 @@ def reset_demo(user):
     if str(data.get("confirm") or "") != "RESET":
         return error("Type RESET (capital letters) to confirm", 422, fields={"confirm": "Type RESET"})
     counts = {}
-    for name, model in (("online_payments", OnlinePayment), ("help_requests", HelpRequest),
+    for name, model in (("online_payments", OnlinePayment), ("stock_movements", StockMovement),
+                        ("help_requests", HelpRequest),
                         ("shopping_list_items", ShoppingListItem),
                         ("cart_alerts", CartAlert), ("wallet_transactions", WalletTransaction),
                         ("topup_requests", TopupRequest), ("order_items", OrderItem), ("orders", Order),

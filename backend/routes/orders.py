@@ -1,11 +1,11 @@
 from decimal import Decimal
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, current_app, jsonify
 from sqlalchemy.exc import IntegrityError
 
 from cache import products as product_cache
 from extensions import db
-from models import CartItem, Order, OrderItem, Product, ShoppingListItem
+from models import CartItem, Order, OrderItem, Product, ShoppingListItem, StockMovement
 from routes.wallet import change_balance, locked_user
 from services import bill_code, error, json_body, login_required
 
@@ -16,6 +16,7 @@ def order_payload(order):
     """Full bill for its owner (or an admin), including the signed exit-gate code."""
     data = order.to_dict()
     data["exit_code"] = bill_code(order)
+    data["store_gstin"] = current_app.config.get("STORE_GSTIN") or None
     return data
 
 
@@ -84,7 +85,8 @@ def checkout(user):
     for line in lines:
         p = products[line.product_id]
         order.items.append(OrderItem(product_id=p.id, product_name=p.name, quantity=line.quantity,
-                                     unit_price=p.price, unit_mrp=p.mrp if p.on_offer else None))
+                                     unit_price=p.price, unit_mrp=p.mrp if p.on_offer else None,
+                                     gst_rate=p.gst_rate))          # the bill keeps the GST rate of the day
         p.stock -= line.quantity
         db.session.delete(line)
     db.session.add(order)
@@ -92,6 +94,10 @@ def checkout(user):
         db.session.flush()
         txn = change_balance(user.id, -total, "payment", "wallet", order_id=order.id,
                              note=f"Bill SC-{order.id:06d}")
+        for line in lines:                       # stock history: one "sale" row per product sold
+            p = products[line.product_id]
+            db.session.add(StockMovement(product_id=p.id, change=-line.quantity, stock_after=p.stock,
+                                         reason="sale", order_id=order.id))
         order.payment_ref = txn.id
         db.session.commit()
     except IntegrityError:            # same key submitted twice at the same moment

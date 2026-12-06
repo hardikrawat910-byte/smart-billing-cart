@@ -124,12 +124,17 @@ class Config:
     # UPI for wallet top-ups (optional): the shop's UPI ID and the name shown in UPI apps
     UPI_ID = _env("UPI_ID")
     UPI_PAYEE_NAME = _env("UPI_PAYEE_NAME", "CartLess Checkout")
+    # The shop's GSTIN, printed on every bill when set (e.g. 27ABCDE1234F1Z5). Optional.
+    STORE_GSTIN = _env("STORE_GSTIN").upper()
     # Razorpay online top-ups (optional): the button appears only when both keys are set.
     RAZORPAY_KEY_ID = _env("RAZORPAY_KEY_ID")
     RAZORPAY_KEY_SECRET = _env("RAZORPAY_KEY_SECRET")
     RAZORPAY_WEBHOOK_SECRET = _env("RAZORPAY_WEBHOOK_SECRET")
     # Days and "today" on the dashboard use this time zone offset (India = +05:30)
     APP_UTC_OFFSET_MINUTES = int(_env("APP_UTC_OFFSET_MINUTES", "330"))
+
+    # Admin "Running low" list: published products with this many or fewer left
+    LOW_STOCK_THRESHOLD = int(_env("LOW_STOCK_THRESHOLD", "5"))
 
     # Memory cache: products are kept in RAM and re-read from MySQL at most this often.
     PRODUCT_CACHE_SECONDS = int(_env("PRODUCT_CACHE_SECONDS", "300"))

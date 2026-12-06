@@ -31,7 +31,7 @@ async function load() {
         <div class="row between"><span class="small muted">Total charged</span>
           <span style="font-size:1.125rem;font-weight:700;color:var(--primary)">${money(o.total_amount)}</span></div>
         ${o.savings > 0 ? `<div class="row between small saving-row" style="margin-top:6px"><span>${icon('tag', 14)} You saved on offers</span><span>${money(o.savings)}</span></div>` : ''}
-        <p class="xs muted" style="margin-top:6px">Prices include GST.</p>
+        ${gstBlock(o)}
         ${o.payment && o.payment.method === 'wallet' ? `<p class="xs muted row" style="gap:6px;margin-top:8px">${icon('wallet', 14)} Paid from CartLess Wallet &middot; <span class="mono">${esc(o.payment.ref)}</span></p>` : ''}
       </div>
       <div class="card" style="margin-top:16px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">
@@ -86,5 +86,17 @@ async function load() {
   } catch (err) {
     main.innerHTML = err.status === 404 ? '<p class="card small muted">We couldn\'t find this order.</p>' : errorCard(err);
   }
+}
+// GST is already inside every price (as on any Indian MRP): show how much of the bill it is, per rate.
+function gstBlock(o) {
+  const g = o.gst;
+  const gstin = o.store_gstin ? `<p class="xs muted" style="margin-top:2px">Store GSTIN: <span class="mono">${esc(o.store_gstin)}</span></p>` : '';
+  if (!g || !g.rates.length) return `<p class="xs muted" style="margin-top:6px">Prices include GST.</p>${gstin}`;
+  const pct = (r) => `${Number(r).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
+  return `<details class="gst-details" style="margin-top:8px"><summary class="xs">Prices include GST of <b>${money(g.gst)}</b> &middot; show breakdown</summary>
+    <table class="gst-table"><thead><tr><th>GST</th><th>Taxable value</th><th>CGST</th><th>SGST</th></tr></thead>
+    <tbody>${g.rates.map((r) => `<tr><td>${pct(r.rate)}</td><td>${money(r.taxable)}</td><td>${money(r.cgst)}</td><td>${money(r.sgst)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td>${money(g.taxable)}</td><td colspan="2">GST ${money(g.gst)}</td></tr></tfoot></table>
+    ${g.complete ? '' : '<p class="xs muted">Some items on this older bill have no GST rate recorded.</p>'}</details>${gstin}`;
 }
 load();

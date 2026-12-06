@@ -152,6 +152,18 @@ V1_ITEMS = {"SMARTCART-PI5-8GB": "Boards", "SMARTCART-CAM-1080": "Cameras", "SMA
 DECIMAL_FIELDS = {"price", "weight_min_g", "weight_max_g"}
 
 
+def fill_gst_rates(db, Product):
+    from store import default_gst_rate
+    """Gives every product without a GST rate its default. Products the admin set are left alone."""
+    count = 0
+    for product in Product.query.filter(Product.gst_rate.is_(None)).all():
+        product.gst_rate = Decimal(default_gst_rate(product.name, product.category))
+        count += 1
+    if count:
+        print(f"GST: default rate set for {count} products (check them in Admin > Products).", flush=True)
+    return count
+
+
 def ensure_database():
     conn = pymysql.connect(host=config.DB_HOST, port=config.DB_PORT, user=config.DB_USER,
                            password=config.DB_PASSWORD, charset="utf8mb4",
@@ -204,6 +216,12 @@ def upgrade_schema(db):
     if "shopping_budget" not in user_columns:
         db.session.execute(text("ALTER TABLE users ADD COLUMN shopping_budget DECIMAL(10,2) NULL"))
         added.append("users.shopping_budget")
+    if "gst_rate" not in product_columns:
+        db.session.execute(text("ALTER TABLE products ADD COLUMN gst_rate DECIMAL(5,2) NULL"))
+        added.append("products.gst_rate")
+    if "gst_rate" not in item_columns:
+        db.session.execute(text("ALTER TABLE order_items ADD COLUMN gst_rate DECIMAL(5,2) NULL"))
+        added.append("order_items.gst_rate")
     if "exit_verified_by" not in columns:
         db.session.execute(text(
             "ALTER TABLE orders ADD COLUMN exit_verified_by INT NULL, "
@@ -287,6 +305,8 @@ def prepare_database(app, quiet=False):
             admin.role = "admin"
 
         upgrade_catalogue(db, Product, Setting)
+        db.session.flush()
+        fill_gst_rates(db, Product)
         db.session.commit()
 
 

@@ -1,5 +1,6 @@
 """All 14 database tables (SQLAlchemy ORM). seed.py creates them in MySQL."""
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 
 from extensions import db
 from store import aisle_for
@@ -15,6 +16,48 @@ def iso(dt):
 
 def num(value):
     return float(value) if value is not None else None
+
+
+PAISE = Decimal("0.01")
+
+
+def gst_split(amount, rate):
+    """Shop prices INCLUDE GST (as every Indian MRP does). For a GST-inclusive amount and a rate in %,
+    returns (taxable value, GST inside it), each rounded to the paisa; taxable + GST == amount.
+    Inside one state the GST is half CGST and half SGST."""
+    amount = Decimal(str(amount))
+    if rate is None:
+        return amount, Decimal("0.00")
+    taxable = (amount * 100 / (100 + Decimal(str(rate)))).quantize(PAISE, rounding=ROUND_HALF_UP)
+    return taxable, amount - taxable
+
+
+def cgst_sgst(tax):
+    """Splits GST between the centre and the state. Half-paise go to CGST, the same rule on bills,
+    CSVs and summaries, so they always agree to the paisa."""
+    cgst = (Decimal(str(tax)) / 2).quantize(PAISE, rounding=ROUND_HALF_UP)
+    return cgst, Decimal(str(tax)) - cgst
+
+
+def gst_summary(lines):
+    """[(gst-inclusive amount, rate)] -> one row per rate: taxable, CGST, SGST, GST, and totals."""
+    by_rate = {}
+    for amount, rate in lines:
+        if rate is None:
+            continue
+        taxable, tax = gst_split(amount, rate)
+        row = by_rate.setdefault(Decimal(str(rate)), [Decimal("0"), Decimal("0")])
+        row[0] += taxable
+        row[1] += tax
+    rows = []
+    for rate in sorted(by_rate):
+        taxable, tax = by_rate[rate]
+        cgst, sgst = cgst_sgst(tax)
+        rows.append({"rate": num(rate), "taxable": num(taxable), "cgst": num(cgst), "sgst": num(sgst),
+                     "gst": num(tax)})
+    return {"rates": rows, "taxable": round(sum(r["taxable"] for r in rows), 2),
+            "gst": round(sum(r["gst"] for r in rows), 2),
+            "complete": all(rate is not None for _, rate in lines)}
 
 
 class User(db.Model):
@@ -74,6 +117,7 @@ class Product(db.Model):
     weight_min_g = db.Column(db.Numeric(8, 1))                          # expected weight range
     weight_max_g = db.Column(db.Numeric(8, 1))
     ref_color = db.Column(db.String(7))                                 # reference colour #rrggbb
+    gst_rate = db.Column(db.Numeric(5, 2))                              # % GST included in the price
     status = db.Column(db.Enum("draft", "published", name="product_status"),
                        nullable=False, default="draft")
     deleted_at = db.Column(db.DateTime)                                 # soft delete
@@ -94,6 +138,7 @@ class Product(db.Model):
             "qr_code": self.qr_code,
             "tint": self.ref_color,          # pack colour: tints the tile when there is no photo
             "aisle": aisle_for(self.category),
+            "gst_rate": num(self.gst_rate),  # % GST included in the price
         }
         if admin:
             data.update(
@@ -142,6 +187,8 @@ class CartItem(db.Model):
             "quantity": self.quantity,
             "line_total": num(p.price * self.quantity),
             "line_saving": num((p.mrp - p.price) * self.quantity) if p.on_offer else 0.0,
+            "gst_rate": num(p.gst_rate),
+            "line_gst": num(gst_split(p.price * self.quantity, p.gst_rate)[1]),
         }
 
 
@@ -187,6 +234,8 @@ class Order(db.Model):
                                 if i.unit_mrp is not None and i.unit_mrp > i.unit_price), 0)),
         }
         if with_items:
+            data["gst"] = gst_summary([(i.unit_price * i.quantity, i.gst_rate) for i in self.items])
+        if with_items:
             data["items"] = [i.to_dict() for i in self.items]
         return data
 
@@ -208,6 +257,7 @@ class OrderItem(db.Model):
     quantity = db.Column(db.Integer, nullable=False)
     unit_price = db.Column(db.Numeric(10, 2), nullable=False)      # snapshot at purchase
     unit_mrp = db.Column(db.Numeric(10, 2))                         # MRP at purchase, when on offer
+    gst_rate = db.Column(db.Numeric(5, 2))                          # GST % at purchase (NULL: older bills)
 
     def to_dict(self):
         return {
@@ -218,6 +268,7 @@ class OrderItem(db.Model):
             "unit_price": num(self.unit_price),
             "unit_mrp": num(self.unit_mrp),
             "line_total": num(self.unit_price * self.quantity),
+            "gst_rate": num(self.gst_rate),
         }
 
 
@@ -373,6 +424,23 @@ class TopupRequest(db.Model):
             data.update(user_name=self.user.full_name, user_email=self.user.email,
                         user_balance=num(self.user.wallet_balance or 0))
         return data
+
+
+class StockMovement(db.Model):
+    """Every change to a product's stock, with the count before and after: sales, restocks, edits.
+    Lets staff answer "where did these 7 packs go?" and reconcile the shelf with the system."""
+    __tablename__ = "stock_movements"
+
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    change = db.Column(db.Integer, nullable=False)                       # + in, - out
+    stock_after = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.Enum("sale", "restock", "edit", "new", name="stock_reason"), nullable=False)
+    order_id = db.Column(db.Integer)                                      # the bill, for sales
+    staff_id = db.Column(db.Integer)                                      # who restocked or edited
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+    product = db.relationship("Product")
 
 
 class OnlinePayment(db.Model):

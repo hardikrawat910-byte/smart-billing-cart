@@ -102,7 +102,10 @@ function renderDashboard(d) {
       <p class="small muted">${plural(t.orders, 'bill')} &middot; ${plural(t.items, 'item')}${t.orders ? ` &middot; average ${money(t.average_bill)}` : ''}</p>
       ${t.savings > 0 ? `<p class="xs saving-row" style="margin-top:6px">${icon('tag', 13)} Shoppers saved ${money(t.savings)} on offers today</p>` : ''}
       <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
-        <button type="button" class="btn btn-outline btn-sm" id="csv-btn">${icon('download', 14)} Sales CSV (30 days)</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/summary.csv?by=day&amp;days=30">${icon('download', 14)} Daily summary (30 days)</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/summary.csv?by=month&amp;months=12">${icon('download', 14)} Monthly summary (12 months)</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/sales.csv?days=30">${icon('download', 14)} Every bill line (30 days)</button>
+        <button type="button" class="btn btn-outline btn-sm csv-btn" data-url="/api/admin/export/stock.csv?days=30">${icon('download', 14)} Stock history (30 days)</button>
         ${t.help_open ? `<span class="small bad row" style="gap:4px;font-weight:600">${icon('hand', 14)} ${plural(t.help_open, 'shopper')} waiting for help</span>` : ''}
       </div>
     </div>
@@ -153,7 +156,7 @@ function renderDashboard(d) {
           <span class="badge ${p.stock === 0 ? 'badge-danger' : ''}" data-stock="${p.id}">${p.stock === 0 ? 'sold out' : `${p.stock} left`}</span>
           <button type="button" class="btn btn-outline btn-sm" data-restock="${p.id}" aria-label="Add 10 ${esc(p.name)} to stock">+10</button></li>`).join('')}</ul>
           <p class="xs muted" style="margin-top:8px">+10 adds a box of ten to the stock. Exact numbers: edit the item in Products.</p>`
-        : '<p class="xs muted" style="margin-top:6px">Every item has more than 5 in stock.</p>'}
+        : `<p class="xs muted" style="margin-top:6px">Every item has more than ${d.low_stock_threshold ?? 5} in stock.</p>`}
     </div>
 
     <details class="card danger-zone" style="margin-top:12px" id="reset-box">
@@ -171,7 +174,7 @@ function renderDashboard(d) {
 
   el.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => showTab(b.dataset.go); });
   el.querySelectorAll('[data-restock]').forEach((b) => { b.onclick = () => restock(b); });
-  document.getElementById('csv-btn').onclick = (e) => downloadCsv(e.currentTarget);
+  el.querySelectorAll('.csv-btn').forEach((b) => { b.onclick = () => downloadCsv(b); });
   setupReset();
   const box = document.getElementById('sales-chart');
   drawSalesChart(box, d.days);
@@ -199,11 +202,25 @@ async function restock(btn) {
   setBusy(btn, false);
 }
 
-// Every line of every bill as a spreadsheet (opens in Excel / Google Sheets)
+// GST select: the four standard rates, plus the product's own rate if it is something else (e.g. 3%)
+function setGst(rate) {
+  const sel = document.getElementById('f-gst');
+  sel.querySelectorAll('option[data-custom]').forEach((o) => o.remove());
+  const value = rate == null ? '18' : String(Number(rate));
+  if (![...sel.options].some((o) => o.value === value)) {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = `${value}%`; o.dataset.custom = '1';
+    sel.appendChild(o);
+  }
+  sel.value = value;
+}
+
+// Spreadsheets (open in Excel / Google Sheets): every bill line, a summary per day or per month,
+// and the stock history. The button's data-url says which.
 async function downloadCsv(btn) {
   setBusy(btn, true);
   try {
-    const res = await fetch(API_BASE + '/api/admin/export/sales.csv?days=30', { headers: { Authorization: `Bearer ${Auth.token()}` } });
+    const res = await fetch(API_BASE + (btn.dataset.url || '/api/admin/export/sales.csv?days=30'), { headers: { Authorization: `Bearer ${Auth.token()}` } });
     if (!res.ok) throw new Error('Could not make the file - try again');
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');
@@ -213,7 +230,7 @@ async function downloadCsv(btn) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast('Sales file downloaded');
+    toast('File downloaded');
   } catch (err) { toast(err.message, 'error'); }
   setBusy(btn, false);
 }
@@ -544,6 +561,7 @@ function openForm(p) {
   set('f-price', p && p.price);
   set('f-mrp', p && p.mrp);
   set('f-stock', p ? p.stock : 0);
+  setGst(p ? p.gst_rate : 18);
   stockOriginal = p ? p.stock : null;
   set('f-qr', p && p.qr_code);
   set('f-image', p && p.image_url);

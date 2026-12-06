@@ -19,6 +19,7 @@ def cart_payload(user):
         "item_count": sum(line["quantity"] for line in lines),
         "subtotal": round(sum(line["line_total"] for line in lines), 2),
         "savings": round(sum(line["line_saving"] for line in lines), 2),
+        "gst": round(sum(line["line_gst"] for line in lines), 2),      # GST already inside the subtotal
         "budget": float(user.shopping_budget) if user.shopping_budget is not None else None,
         "hardware_mode": hardware_mode(),
         "wallet_balance": float(user.wallet_balance or 0),
@@ -87,6 +88,9 @@ def update_item(user, item_id):
     else:
         if quantity > item.quantity and hardware_mode() != "off":
             return error("Scan the item again to add another one.", 403)
+        p = item.product
+        if quantity > item.quantity and (p.deleted_at is not None or p.status != "published"):
+            return error(f"{p.name} is no longer sold. You can only remove it from the cart.", 409)
         if quantity > MAX_QTY:
             return error(f"You can add at most {MAX_QTY} of one item", 409)
         if quantity > item.product.stock:

@@ -155,6 +155,21 @@ tokens, fraud flags, alerts, hardware readings and customer accounts, keeping ad
 stock and settings (shopping lists, budgets and staff calls are cleared too). Type `RESET` to unlock the button; optionally also hide the 6 sample electronics
 items from the first version. It cannot be undone - press it once, just before a demo or hand-over.
 
+## GST, stock history and reports
+
+- **Prices include GST**, as Indian shop prices do. Each product has a GST rate (Admin > Products: 0, 5, 18 or 40%).
+  The cart shows the GST it contains. Each bill shows a breakdown by rate: taxable value, CGST and SGST.
+  Each bill line keeps the rate in force when it was sold, so later rate changes don't alter old bills.
+- **Default rates** are filled in once for products with no rate (food and drinks 5%, stationery and household 18%,
+  notebooks/pencils/erasers 0%, cola and energy drinks 40%). These are a starting point only: check them with your accountant.
+- `STORE_GSTIN` (optional) prints the shop's GSTIN on every bill.
+- **Stock history:** every sale, restock, edit and new product is logged with the stock level after it.
+  The low-stock alert level is `LOW_STOCK_THRESHOLD` (default 5).
+- **Reports (Admin > Today):** daily summary (30 days), monthly summary (12 months), every bill line (30 days) and
+  stock history (30 days), all as CSV files. The summaries add up the GST from the bills, so their totals
+  match the bills exactly. Bills made before GST rates existed are counted in a separate column.
+- Not built yet: returns. A refunded item is not put back into stock automatically; restock it by hand.
+
 ## Install as an app
 On Android Chrome the site offers **Install** (also in Profile > "Install the CartLess Checkout app"); on an
 iPhone use Safari > Share > **Add to Home Screen**. It then opens full screen with its own icon.
@@ -421,6 +436,6 @@ With `python app.py` running: `cloudflared tunnel --url http://localhost:5000` a
 | **Hardik Rawat** | Project lead. Created the first design in Figma and the Lovable prototype the project grew from. |
 | Ismail Mohammed | Helped build the backend (server and database). |
 | Shivraj Morde | Set up the Raspberry Pi and connected its camera to the website. |
-| Pranav Anand | Team member (moral support). |
+| Pranav Anand | Team support: kept the team motivated throughout the project. |
 
 The same list is on the website's About & team page (`team.html`).

@@ -29,6 +29,8 @@ services:
         sync: false
       - key: ADMIN_GOOGLE_EMAILS  # Google emails that become admin, comma separated. Optional.
         sync: false
+      - key: STORE_GSTIN        # the shop's GSTIN, printed on bills. Optional.
+        sync: false
       - key: RAZORPAY_KEY_ID    # Razorpay TEST key id (rzp_test_...). Optional.
         sync: false
       - key: RAZORPAY_KEY_SECRET  # Razorpay TEST key secret. Optional.

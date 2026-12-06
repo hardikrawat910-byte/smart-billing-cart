@@ -47,6 +47,7 @@
           <div class="field"><label class="label" for="f-price">Selling price (INR)</label><input class="input" id="f-price" name="price" type="number" min="0" step="0.01"><p class="field-error" data-for="price"></p></div>
           <div class="field"><label class="label" for="f-mrp">MRP on the pack</label><input class="input" id="f-mrp" name="mrp" type="number" min="0" step="0.01" placeholder="Optional"><p class="field-error" data-for="mrp"></p></div>
           <div class="field"><label class="label" for="f-stock">Stock</label><input class="input" id="f-stock" name="stock" type="number" min="0" step="1"><p class="field-error" data-for="stock"></p></div>
+          <div class="field"><label class="label" for="f-gst">GST % (included in the price)</label><select class="input" id="f-gst" name="gst_rate"><option value="0">0% (exempt)</option><option value="5">5%</option><option value="18">18%</option><option value="40">40%</option></select><p class="field-error" data-for="gst_rate"></p></div>
         </div>
         <p class="xs muted" style="margin:-6px 0 12px">An MRP above the selling price puts the item in <b>Today's deals</b> with a "Save" tag. Leave it empty for no offer.</p>
         <div class="field"><label class="label" for="f-qr">Product code</label>

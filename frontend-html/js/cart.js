@@ -60,6 +60,7 @@ function render() {
     <div class="card" style="margin-top:20px">
       <div class="row between small"><span class="muted">Subtotal</span><span class="tabular" style="font-weight:600" id="subtotal">${money(shownTotal)}</span></div>
       ${cart.savings > 0 ? `<div class="row between small saving-row" style="margin-top:6px"><span>${icon('tag', 14)} You save on offers</span><span class="tabular">${money(cart.savings)}</span></div>` : ''}
+      ${cart.gst > 0 ? `<div class="row between xs muted" style="margin-top:6px"><span>Includes GST</span><span class="tabular">${money(cart.gst)}</span></div>` : ''}
       <hr class="divider">
       <div class="row between small" style="margin-top:8px"><span class="muted">${icon('wallet', 14)} Wallet balance</span><span class="tabular" style="font-weight:600">${money(cart.wallet_balance)}</span></div>
       <hr class="divider">
