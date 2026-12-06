@@ -3,10 +3,12 @@ renderNav('wallet');
 const main = document.getElementById('main');
 let data = null;
 let pollTimer = null;
+let online = null;      // Razorpay online top-ups: { razorpay, key_id, test_mode } from the server
 const QUICK = [100, 200, 500, 1000];
 
 const TXN_TEXT = {
-  topup: (t) => `Top-up · ${t.method === 'upi' ? 'UPI' : 'Cash'} at the counter`,
+  topup: (t) => (t.method === 'razorpay' ? 'Top-up · paid online'
+    : `Top-up · ${t.method === 'upi' ? 'UPI' : 'Cash'} at the counter`),
   payment: (t) => `Bill ${t.order_number || ''}`,
   refund: () => 'Refund',
   adjust: (t) => (t.method === 'welcome' ? 'Welcome tokens' : (t.note || 'Added by staff')),
@@ -21,6 +23,7 @@ async function load(first) {
   }
   try {
     const before = data;
+    if (online === null) online = await api('/api/payments/config').catch(() => ({ razorpay: false }));
     data = await api('/api/wallet');
     if (before) announceChanges(before, data);
     render(first);
@@ -51,6 +54,9 @@ function render(first) {
         <button class="btn" type="submit" id="topup-btn" style="flex-shrink:0">Get token</button>
       </form>
       <p class="field-error" data-for="amount"></p>
+      ${online && online.razorpay ? `<div class="or-divider">or</div>
+        <button type="button" class="btn btn-secondary btn-block" id="pay-online">${icon('phone', 16)} Pay online now (UPI, card)</button>
+        <p class="xs muted center" style="margin-top:6px">Added to your wallet as soon as Razorpay confirms the payment${online.test_mode ? ' &middot; <b>test mode</b>: no real money moves' : ''}.</p>` : ''}
     </section>
 
     <div id="pending"></div>
@@ -65,6 +71,8 @@ function render(first) {
     b.onclick = () => { document.getElementById('topup-amount').value = b.dataset.amount; };
   });
   document.getElementById('topup-form').addEventListener('submit', createTopup);
+  const payOnline = document.getElementById('pay-online');
+  if (payOnline) payOnline.onclick = () => startOnlinePayment(payOnline);
   renderPending();
   if (first) reveal(main);
 }
@@ -129,6 +137,53 @@ async function createTopup(e) {
     document.getElementById('pending').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (ex) {
     err.textContent = (ex.data.fields && ex.data.fields.amount) || '';
+    toast(ex.message, 'error');
+    setBusy(btn, false);
+  }
+}
+
+// Pay online with Razorpay Checkout. The server creates the order (it decides the amount), Razorpay
+// takes the payment, and the server checks Razorpay's signed answer before adding the money.
+async function startOnlinePayment(btn) {
+  const err = document.querySelector('.field-error[data-for="amount"]');
+  const amount = document.getElementById('topup-amount').value.trim();
+  err.textContent = '';
+  if (!amount || Number(amount) < 1) { err.textContent = 'Enter an amount, e.g. 500'; return; }
+  setBusy(btn, true);
+  try {
+    if (!(await loadLib('razorpay'))) throw new ApiError('Razorpay could not load on this network. Pay at the counter instead.', 0);
+    const order = await api('/api/payments/razorpay/order', { method: 'POST', body: { amount } });
+    const checkout = new window.Razorpay({
+      key: order.key_id, order_id: order.order_id, amount: order.amount, currency: order.currency,
+      name: order.name, description: order.description, prefill: order.prefill,
+      theme: { color: '#1E4D3A' },
+      handler: (resp) => finishOnlinePayment(resp, btn),
+      modal: { ondismiss: () => setBusy(btn, false) },
+    });
+    checkout.on('payment.failed', (r) => {
+      toast((r && r.error && r.error.description) || 'Payment failed. Nothing was added.', 'error');
+    });
+    checkout.open();
+  } catch (ex) {
+    err.textContent = (ex.data && ex.data.fields && ex.data.fields.amount) || '';
+    toast(ex.message, 'error');
+    setBusy(btn, false);
+  }
+}
+
+async function finishOnlinePayment(resp, btn) {
+  try {
+    const r = await api('/api/payments/razorpay/verify', { method: 'POST', body: {
+      razorpay_order_id: resp.razorpay_order_id, razorpay_payment_id: resp.razorpay_payment_id,
+      razorpay_signature: resp.razorpay_signature } });
+    history.replaceState(null, '', 'wallet.html');
+    if (r.status !== 'paid') {          // when paid, load() below announces "₹X added to your wallet"
+      // captured a moment later: Razorpay's webhook credits it; look again shortly
+      toast(r.message || 'Payment received. It will be added in a moment.');
+      [5000, 15000].forEach((ms) => setTimeout(() => load(false), ms));
+    }
+    await load(false);
+  } catch (ex) {
     toast(ex.message, 'error');
     setBusy(btn, false);
   }

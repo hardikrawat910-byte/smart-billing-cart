@@ -153,6 +153,7 @@ function setBusy(btn, busy) {
 const LIBS = {
   scanner: ['vendor/html5-qrcode.min.js?v=2.3.8', () => window.Html5Qrcode],
   qrcode: ['vendor/qrcode.min.js?v=1.0.0', () => window.QRCode],
+  razorpay: ['https://checkout.razorpay.com/v1/checkout.js', () => window.Razorpay],   // online top-ups
 };
 const libLoads = {};
 function loadLib(name, timeoutMs = 20000) {

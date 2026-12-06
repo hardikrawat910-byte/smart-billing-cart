@@ -72,6 +72,12 @@ Bills are paid from the customer's wallet (1 token = Rs 1):
    or **UPI received**. The wallet is credited at once and the customer's page updates by itself.
 4. Cart -> **Pay Rs X** takes the bill from the wallet (refused if the balance is short; the cart offers
    "Add Rs Y" instead). The bill shows "Paid from CartLess Wallet - W-000123" and the exit gate checks it.
+**Pay online (Razorpay, optional):** set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` (test keys, `rzp_test_...`)
+and `RAZORPAY_WEBHOOK_SECRET`, and add the webhook `https://<your-site>/api/razorpay/webhook` (events
+`payment.captured`, `order.paid`) in Razorpay Dashboard > Webhooks. The Wallet page then offers **Pay online
+now (UPI, card)**: the server creates the order, checks Razorpay's signature and the payment's amount and
+status, and credits the wallet exactly once (from the page or the webhook, whichever comes first). Live keys
+are refused unless `RAZORPAY_ALLOW_LIVE=1`. `python razorpay_orders.py` creates a ₹1 test order from the shell.
 **UPI:** set `UPI_ID` (e.g. `yourshop@okaxis`, plus optional `UPI_PAYEE_NAME`) and every token gets a
 **Pay Rs X with a UPI app** button (opens GPay/PhonePe/Paytm with the amount filled in), and the counter
 shows a UPI QR with the amount for the customer to scan. Staff still press **UPI received** only after the
@@ -319,6 +325,10 @@ off, or "old Pi program" (a cart_agent.py from before v2.8.4 - copy the new one 
 | GET | /api/counter/overview | admin | Waiting tokens, recent activity, today's cash/UPI |
 | POST | /api/counter/credit | admin | Add money by email `{email, amount, note}` |
 | GET | /api/counter/customers | admin | Search customers `?q=` (`&limit=` 1-50) |
+| GET | /api/payments/config | user | Is "Pay online" (Razorpay) available; public key id only |
+| POST | /api/payments/razorpay/order | user | `{amount}` -> Razorpay order for a wallet top-up |
+| POST | /api/payments/razorpay/verify | user | Checkout's signed answer -> signature + payment checked, wallet credited once |
+| POST | /api/razorpay/webhook | Razorpay signature | `payment.captured` / `order.paid`: credits the wallet if the page closed |
 | POST | /api/counter/reset-password | admin | Customer forgot their password: `{email}` -> one-time password (not for staff accounts) |
 | GET | /api/orders | user | Order history |
 | GET | /api/orders/{id} | user | One bill (with its exit pass code) |

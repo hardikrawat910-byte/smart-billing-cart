@@ -33,6 +33,8 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET  # Razorpay TEST key secret. Optional.
         sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET  # the secret typed in Razorpay Dashboard > Webhooks
+        sync: false
       - key: UPI_ID             # the shop's UPI ID (e.g. yourname@okaxis) for top-up QR codes. Optional.
         sync: false
       - key: DB_USER            # TiDB Cloud > Connect > User, WITH its prefix (e.g. 3xYzAbC.root); Aiven: avnadmin

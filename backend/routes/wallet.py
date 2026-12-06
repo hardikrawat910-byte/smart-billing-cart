@@ -183,7 +183,8 @@ def overview(staff):
     after = to_int(request.args.get("pi_after"), 0) or 0
     return jsonify(pending=[topup_payload(p, with_user=True) for p in pending],
                    recent=[t.to_dict(with_user=True) for t in recent],
-                   today={"cash": float(totals.get("cash", 0)), "upi": float(totals.get("upi", 0))},
+                   today={"cash": float(totals.get("cash", 0)), "upi": float(totals.get("upi", 0)),
+                          "online": float(totals.get("razorpay", 0))},
                    # tokens held under the Pi camera since ?pi_after=<id> (shown on the counter page)
                    pi_scans=[e for e in counter_feed.since(after) if e["age_sec"] < 120],
                    pi_last_id=counter_feed.last_id(),

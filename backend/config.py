@@ -124,6 +124,10 @@ class Config:
     # UPI for wallet top-ups (optional): the shop's UPI ID and the name shown in UPI apps
     UPI_ID = _env("UPI_ID")
     UPI_PAYEE_NAME = _env("UPI_PAYEE_NAME", "CartLess Checkout")
+    # Razorpay online top-ups (optional): the button appears only when both keys are set.
+    RAZORPAY_KEY_ID = _env("RAZORPAY_KEY_ID")
+    RAZORPAY_KEY_SECRET = _env("RAZORPAY_KEY_SECRET")
+    RAZORPAY_WEBHOOK_SECRET = _env("RAZORPAY_WEBHOOK_SECRET")
     # Days and "today" on the dashboard use this time zone offset (India = +05:30)
     APP_UTC_OFFSET_MINUTES = int(_env("APP_UTC_OFFSET_MINUTES", "330"))
 

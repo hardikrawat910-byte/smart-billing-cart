@@ -12,8 +12,8 @@ import cache
 from config import APP_VERSION
 from extensions import db
 from alerts import refresh_alerts
-from models import (CartAlert, CartItem, FlaggedTransaction, HardwareReading, HelpRequest, Order, OrderItem,
-                    Product, ShoppingListItem,
+from models import (CartAlert, CartItem, FlaggedTransaction, HardwareReading, HelpRequest, OnlinePayment, Order,
+                    OrderItem, Product, ShoppingListItem,
                     ProductImage, TopupRequest, User, WalletTransaction, utcnow)
 from routes.cart import add_to_cart
 from services import (HEX_RE, MODES, admin_required, clean_code, code_variants, error, gtin_check_ok,
@@ -485,6 +485,7 @@ def dashboard(user):
         today={"revenue": revenue_today, "orders": count_today, "items": items_today,
                "average_bill": round(revenue_today / count_today, 2) if count_today else 0,
                "topups_cash": money(topups.get("cash")), "topups_upi": money(topups.get("upi")),
+               "topups_online": money(topups.get("razorpay")),
                "exits": Order.query.filter(Order.exit_verified_at >= today).count(),
                "new_customers": User.query.filter(User.created_at >= today, User.role == "user").count(),
                "savings": savings_today,
@@ -579,7 +580,8 @@ def reset_demo(user):
     if str(data.get("confirm") or "") != "RESET":
         return error("Type RESET (capital letters) to confirm", 422, fields={"confirm": "Type RESET"})
     counts = {}
-    for name, model in (("help_requests", HelpRequest), ("shopping_list_items", ShoppingListItem),
+    for name, model in (("online_payments", OnlinePayment), ("help_requests", HelpRequest),
+                        ("shopping_list_items", ShoppingListItem),
                         ("cart_alerts", CartAlert), ("wallet_transactions", WalletTransaction),
                         ("topup_requests", TopupRequest), ("order_items", OrderItem), ("orders", Order),
                         ("cart_items", CartItem), ("flagged_transactions", FlaggedTransaction),

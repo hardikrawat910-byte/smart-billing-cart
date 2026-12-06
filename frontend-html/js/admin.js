@@ -107,7 +107,7 @@ function renderDashboard(d) {
       </div>
     </div>
     <div class="stat-grid">
-      ${statTile('Wallet top-ups today', rupees(t.topups_cash + t.topups_upi), `cash ${rupees(t.topups_cash)} &middot; UPI ${rupees(t.topups_upi)}`)}
+      ${statTile('Wallet top-ups today', rupees(t.topups_cash + t.topups_upi + (t.topups_online || 0)), `cash ${rupees(t.topups_cash)} &middot; UPI ${rupees(t.topups_upi)}${t.topups_online ? ` &middot; online ${rupees(t.topups_online)}` : ''}`)}
       ${statTile('Bills checked at exit', t.exits, 'today, staff + Pi camera')}
       ${statTile('Money in wallets', rupees(d.wallet.total_balance), `${plural(d.wallet.pending_topups, 'token')} waiting to be paid`)}
       ${statTile('New customers', t.new_customers, 'signed up today')}

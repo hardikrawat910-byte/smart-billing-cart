@@ -375,6 +375,30 @@ class TopupRequest(db.Model):
         return data
 
 
+class OnlinePayment(db.Model):
+    """A wallet top-up paid online through Razorpay (UPI, card...). One row per Razorpay order.
+    It is credited to the wallet exactly once: by the shopper's page (signature checked) or by
+    Razorpay's webhook, whichever arrives first; the unique payment id stops a second credit."""
+    __tablename__ = "online_payments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)                  # rupees
+    razorpay_order_id = db.Column(db.String(40), nullable=False, unique=True)
+    razorpay_payment_id = db.Column(db.String(40), unique=True)
+    status = db.Column(db.Enum("created", "paid", "failed", name="online_payment_status"),
+                       nullable=False, default="created")
+    credited_by = db.Column(db.String(10))                                 # "page" or "webhook"
+    wallet_txn_id = db.Column(db.Integer)                                  # wallet_transactions.id
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    paid_at = db.Column(db.DateTime)
+
+    def to_dict(self):
+        return {"id": self.id, "amount": num(self.amount), "status": self.status,
+                "order_id": self.razorpay_order_id, "payment_id": self.razorpay_payment_id,
+                "created_at": iso(self.created_at), "paid_at": iso(self.paid_at)}
+
+
 class ProductImage(db.Model):
     """A product photo taken in the admin form, kept in MySQL (the free host's disk is temporary)."""
     __tablename__ = "product_images"

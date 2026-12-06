@@ -86,11 +86,11 @@ STATIC_CACHE_SECONDS = 7 * 24 * 3600
 
 CSP = "; ".join([
     "default-src 'self'",
-    "script-src 'self' https://accounts.google.com",
+    "script-src 'self' https://accounts.google.com https://checkout.razorpay.com",   # + Razorpay Checkout
     "style-src 'self' 'unsafe-inline' https://accounts.google.com",    # pages use style="" attributes
     "img-src 'self' data: blob: https:",                                # product photos can be web links
-    "connect-src 'self' https://accounts.google.com",
-    "frame-src https://accounts.google.com",
+    "connect-src 'self' https://accounts.google.com https://*.razorpay.com",
+    "frame-src https://accounts.google.com https://*.razorpay.com",
     "font-src 'self'",
     "media-src 'self' blob:",
     "worker-src 'self'",
