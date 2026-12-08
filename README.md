@@ -154,10 +154,10 @@ Project documents are in [`docs/project/`](docs/project/):
 | File | What it is |
 |---|---|
 | `CartLess_Checkout_IEEE_Paper.pdf` / `.docx` | Conference paper in IEEE two-column format, with measured results |
-| `CartLess_Checkout_MiniProject_Report.docx` | Mini project report (SIES format), titled "CartLess Checkout: Self-Billing Using Your Own Phone", with a survey of five IEEE papers |
+| `CartLess_Checkout_MiniProject_Report.docx` | Mini project report, titled "CartLess Checkout: Self-Billing Using Your Own Phone", with a survey of five IEEE papers |
 | `CartLess_Checkout_SkillLab_Python.pptx` | Skill Lab presentation: CartLess Checkout as a Python project |
 | `CartLess_Checkout_Presentation.pptx` | Presentation following the report's chapters |
-| `CartLess_Checkout_MiniProject_PPT_SIES_format.pptx` | Presentation in the SIES mini project template |
+| `CartLess_Checkout_MiniProject_PPT.pptx` | Presentation in the mini project template |
 | `CartLess_Checkout_MiniProject_Logbook.docx` | Mini project logbook (front pages filled) |
 
 Printable product labels for the 48 demo products are in [`docs/labels/`](docs/labels/): one PDF of QR codes and one of barcodes (Code 128, or the pack's own EAN-13). Both hold the same product code, so either one scans. Print at 100%; rebuild them with `python tools/make_labels.py` after changing the catalogue.
@@ -169,7 +169,6 @@ The server tests behind the paper's numbers are in [`tests/benchmark/`](tests/be
 | Member | Role |
 |---|---|
 | **Hardik Rawat** | Project lead. Created the first design in Figma and the Lovable prototype the project grew from. |
-| Ismail Mohammed | Helped build the backend (server and database). |
 | Shivraj Morde | Set up the Raspberry Pi and connected its camera to the website. |
 
 The same list is on the website's About & team page (`team.html`).

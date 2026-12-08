@@ -434,8 +434,6 @@ With `python app.py` running: `cloudflared tunnel --url http://localhost:5000` a
 | Member | Role |
 |---|---|
 | **Hardik Rawat** | Project lead. Created the first design in Figma and the Lovable prototype the project grew from. |
-| Ismail Mohammed | Helped build the backend (server and database). |
 | Shivraj Morde | Set up the Raspberry Pi and connected its camera to the website. |
-| Pranav Anand | Team support: kept the team motivated throughout the project. |
 
 The same list is on the website's About & team page (`team.html`).
