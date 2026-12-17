@@ -2,6 +2,7 @@ import re
 
 from flask import Blueprint, current_app, jsonify
 from flask_jwt_extended import create_access_token
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from extensions import db
@@ -47,8 +48,13 @@ def register():
 
     user = User(full_name=full_name, email=email, password_hash=generate_password_hash(password))
     db.session.add(user)
-    welcome_credit(user)
-    db.session.commit()
+    try:
+        welcome_credit(user)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error("An account with this email already exists", 409,
+                     fields={"email": "Already registered - log in instead"})
     return jsonify(session_payload(user)), 201
 
 
@@ -84,9 +90,12 @@ def google_login():
         return error("Missing Google credential", 422)
     try:
         claims = verify_google_token(credential)
-    except Exception as exc:          # bad signature, wrong app, expired, Google unreachable...
+    except ValueError as exc:
         current_app.logger.warning("Google sign-in rejected: %s", exc)
         return error("Google sign-in failed: " + str(exc)[:160], 401)
+    except Exception as exc:          # Google unreachable or unexpected verification failure
+        current_app.logger.warning("Google sign-in failed: %s", exc)
+        return error("Google sign-in could not be verified right now. Please try again.", 401)
 
     sub = str(claims["sub"])
     email = str(claims["email"]).strip().lower()
@@ -108,7 +117,11 @@ def google_login():
             created = True
     if email in current_app.config["ADMIN_GOOGLE_EMAILS"] and user.role != "admin":
         user.role = "admin"
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error("This email is already linked to an account. Please try again.", 409)
     login_guard.succeeded(email)
     return jsonify({**session_payload(user), "created": created}), 201 if created else 200
 

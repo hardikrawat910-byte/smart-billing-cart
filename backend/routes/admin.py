@@ -354,7 +354,7 @@ def system(user):
         # phone's public address. If they differ, change PROXY_HOPS (see README).
         network={"your_address": request.remote_addr,
                  "x_forwarded_for": request.headers.get("X-Forwarded-For"),
-                 "proxy_hops": int(os.getenv("PROXY_HOPS", "1") or 1)},
+                 "proxy_hops": max(0, to_int(os.getenv("PROXY_HOPS"), 1) or 0)},
     )
 
 
@@ -562,12 +562,6 @@ def export_sales(user):
             .join(User, User.id == Order.user_id)
             .filter(Order.created_at >= since, Order.status == "completed")
             .order_by(Order.id, OrderItem.id).all())
-    def cell(value):
-        """Text a customer typed (name, email) must stay text: Excel and Google Sheets would run a cell
-        starting with = + - @ as a formula, so such cells get a leading apostrophe."""
-        text = "" if value is None else str(value)
-        return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
     out = io.StringIO()
     out.write("\ufeff")                                  # so Excel reads the rupee sign right
     w = csv.writer(out)
@@ -582,7 +576,7 @@ def export_sales(user):
         cgst, sgst = cgst_sgst(tax)
         has_gst = item.gst_rate is not None
         w.writerow([f"SC-{order.id:06d}", local.strftime("%Y-%m-%d"), local.strftime("%H:%M"),
-                    cell(customer.full_name), cell(customer.email), cell(item.product_name), item.quantity,
+                    cell_text(customer.full_name), cell_text(customer.email), cell_text(item.product_name), item.quantity,
                     f"{item.unit_price:.2f}", f"{item.unit_mrp:.2f}" if item.unit_mrp else "",
                     f"{line:.2f}", f"{float(item.gst_rate):g}" if has_gst else "",
                     f"{taxable:.2f}" if has_gst else "", f"{cgst:.2f}" if has_gst else "",

@@ -67,8 +67,8 @@ def rupees_to_paise(amount):
     """Rs 1 -> 100. Accepts '1', 1, 1.5 or '10.25'; refuses anything outside Razorpay's limits."""
     try:
         paise = int((Decimal(str(amount).strip()) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except (InvalidOperation, ValueError):
-        raise RazorpayError(f"Amount must be a number of rupees, not {amount!r}")
+    except (InvalidOperation, ValueError) as exc:
+        raise RazorpayError(f"Amount must be a number of rupees, not {amount!r}") from exc
     if not MIN_PAISE <= paise <= MAX_PAISE:
         raise RazorpayError(f"Amount must be between Rs {MIN_PAISE / 100:.0f} and Rs {MAX_PAISE / 100:,.0f}")
     return paise
@@ -80,7 +80,7 @@ def _request(method, path, **kwargs):
         response = requests.request(method, API_BASE + path, auth=(key_id, key_secret),
                                     timeout=TIMEOUT_SEC, **kwargs)
     except requests.RequestException as exc:
-        raise RazorpayError(f"Could not reach Razorpay: {exc}")
+        raise RazorpayError(f"Could not reach Razorpay: {exc}") from exc
     try:
         data = response.json()
     except ValueError:

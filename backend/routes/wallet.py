@@ -122,8 +122,10 @@ def get_topup(user, topup_id):
 def cancel_topup(user, topup_id):
     row = TopupRequest.query.filter_by(id=topup_id, user_id=user.id).with_for_update().first()
     if row is None:
+        db.session.rollback()
         return error("Top-up not found", 404)
     if row.status != "pending":
+        db.session.rollback()
         return error(f"This token is already {row.status}", 409)
     row.status = "cancelled"
     db.session.commit()
@@ -154,12 +156,15 @@ def confirm(staff, topup_id):
         return error("method must be cash or upi", 422)
     row = TopupRequest.query.filter_by(id=topup_id).with_for_update().populate_existing().first()
     if row is None:
+        db.session.rollback()
         return error("Top-up not found", 404)
     if row.status == "paid":
         who = row.staff.full_name if row.staff else "staff"
+        db.session.rollback()
         return error(f"Already confirmed by {who} - do not take the money twice.", 409,
                      topup=topup_payload(row, with_user=True))
     if row.status == "cancelled":
+        db.session.rollback()
         return error("The customer cancelled this token. Ask them to make a new one.", 409)
     label = "Cash" if method == "cash" else "UPI"
     txn = change_balance(row.user_id, row.amount, "topup", method, staff=staff,
@@ -212,11 +217,13 @@ def direct_credit(staff):
     email = str(data.get("email") or "").strip().lower()
     amount, problem = parse_amount(data.get("amount"))
     note = str(data.get("note") or "").strip()[:160] or "Added by staff"
+    if not email:
+        return error("Enter the customer's email", 422, fields={"email": "Required"})
+    if problem:
+        return error(problem, 422, fields={"amount": problem})
     customer = User.query.filter_by(email=email).first()
     if customer is None:
         return error("No account with that email", 404, fields={"email": "Not found"})
-    if problem:
-        return error(problem, 422, fields={"amount": problem})
     txn = change_balance(customer.id, amount, "adjust", "staff", staff=staff, note=note)
     db.session.commit()
     return jsonify(transaction=txn.to_dict(with_user=True)), 201
@@ -231,6 +238,8 @@ def reset_password(staff):
     import secrets
     from werkzeug.security import generate_password_hash
     email = str(json_body().get("email") or "").strip().lower()
+    if not email:
+        return error("Enter the customer's email", 422, fields={"email": "Required"})
     customer = User.query.filter_by(email=email).first()
     if customer is None:
         return error("No customer with that email", 404, fields={"email": "No customer with that email"})

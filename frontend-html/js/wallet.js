@@ -136,7 +136,7 @@ async function createTopup(e) {
     await load(false);
     document.getElementById('pending').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (ex) {
-    err.textContent = (ex.data.fields && ex.data.fields.amount) || '';
+    err.textContent = (ex.data && ex.data.fields && ex.data.fields.amount) || '';
     toast(ex.message, 'error');
     setBusy(btn, false);
   }

@@ -31,7 +31,7 @@ lat = []; ok = 0
 for i in range(300):
     if i % 30 == 0:
         e, T = user()
-    r, ms = timed(lambda: c.post("/api/scan", headers=H(T), json={"code": random.choice(codes)}))
+    r, ms = timed(lambda t=T: c.post("/api/scan", headers=H(t), json={"code": random.choice(codes)}))
     lat.append(ms); ok += r.status_code in (200, 201)
 R["scan_valid"] = {**stats(lat), "accepted": ok}; R["raw_scan"] = [round(x,3) for x in lat]
 # 2. unknown / mistyped codes
@@ -42,18 +42,18 @@ for i in range(300):
     else:
         base = random.choice([x for x in codes if x.isdigit()] or codes)
         code = base[:-1] + str((int(base[-1]) + 1) % 10) if base.isdigit() else base + "X"   # one digit changed
-    r, ms = timed(lambda: c.post("/api/scan", headers=H(T), json={"code": code}))
+    r, ms = timed(lambda t=T, cd=code: c.post("/api/scan", headers=H(t), json={"code": cd}))
     lat.append(ms); rej += r.status_code >= 400
 R["scan_invalid"] = {**stats(lat), "rejected": rej}
 # 3. checkout + exit passes
 N = 100
 orders = []; lat_pay = []
-for i in range(N):
+for _i in range(N):
     e, T = user()
     c.post("/api/counter/credit", headers=H(AT), json={"email": e, "amount": 2000, "note": "bench"})
     for _ in range(random.randint(1, 4)):
         c.post("/api/scan", headers=H(T), json={"code": random.choice(codes)})
-    r, ms = timed(lambda: c.post("/api/checkout", headers=H(T), json={"idempotency_key": uuid.uuid4().hex}))
+    r, ms = timed(lambda t=T: c.post("/api/checkout", headers=H(t), json={"idempotency_key": uuid.uuid4().hex}))
     if r.status_code not in (200, 201): R.setdefault("checkout_fail", []).append([r.status_code, r.get_json().get("error", "")[:60]])
     if r.status_code in (200, 201):
         lat_pay.append(ms); oid=r.get_json()["order"]["id"]; orders.append(c.get(f"/api/orders/{oid}", headers=H(T)).get_json()["order"])
@@ -62,7 +62,7 @@ res = {"nonexistent_blocked": 0, "first_use_ok": 0, "reuse_blocked": 0, "tampere
 lat_dev = []
 for o in orders:
     code = o["exit_code"]
-    r, ms = timed(lambda: c.post("/api/exit/device", headers=DH, json={"code": code, "device_id": "rpi-bench", "weight_g": None}))
+    r, ms = timed(lambda cd=code: c.post("/api/exit/device", headers=DH, json={"code": cd, "device_id": "rpi-bench", "weight_g": None}))
     lat_dev.append(ms); res["first_use_ok"] += r.get_json().get("result") == "ok"
     r = c.post("/api/exit/device", headers=DH, json={"code": code, "device_id": "rpi-bench"})
     res["reuse_blocked"] += r.get_json().get("result") == "used"
@@ -80,18 +80,23 @@ for o in orders:
     res["random_blocked"] += r.get_json().get("result") == "invalid"
 R["exit"] = {**res, "n": len(orders), "latency": stats(lat_dev)}; R["raw_exit"] = [round(x,3) for x in lat_dev]
 # 4. device key required
-r1 = c.post("/api/exit/device", json={"code": orders[0]["exit_code"]})
-r2 = c.post("/api/exit/device", headers={"X-Device-Key": "wrong"}, json={"code": orders[0]["exit_code"]})
-R["device_key"] = {"no_key_status": r1.status_code, "wrong_key_status": r2.status_code}
+if orders:
+    r1 = c.post("/api/exit/device", json={"code": orders[0]["exit_code"]})
+    r2 = c.post("/api/exit/device", headers={"X-Device-Key": "wrong"}, json={"code": orders[0]["exit_code"]})
+    R["device_key"] = {"no_key_status": r1.status_code, "wrong_key_status": r2.status_code}
+else:
+    R["device_key"] = {"skipped": "no paid orders created"}
 # 5. top-up tokens: tampered refused, confirm once
 tt = {"n": 0, "tampered_refused": 0, "genuine_found": 0, "first_confirm_ok": 0, "second_confirm_refused": 0, "credited_once": 0}
-for i in range(50):
+for _i in range(50):
     e, T = user()
     tp = c.post("/api/wallet/topups", headers=H(T), json={"amount": 100}).get_json()["topup"]
     code = tp["code"]; tt["n"] += 1
     pre, sig = code.rsplit("-", 1) if code.count("-") >= 2 else (code, "")
-    j = random.randrange(len(sig)); bad = sig[:j] + ("0" if sig[j] != "0" else "1") + sig[j+1:]
-    tt["tampered_refused"] += c.post("/api/counter/lookup", headers=H(AT), json={"code": f"{pre}-{bad}"}).status_code == 404
+    if sig:
+        j = random.randrange(len(sig))
+        bad = sig[:j] + ("0" if sig[j] != "0" else "1") + sig[j+1:]
+        tt["tampered_refused"] += c.post("/api/counter/lookup", headers=H(AT), json={"code": f"{pre}-{bad}"}).status_code == 404
     tt["genuine_found"] += c.post("/api/counter/lookup", headers=H(AT), json={"code": code}).status_code == 200
     tt["first_confirm_ok"] += c.post(f"/api/counter/topups/{tp['id']}/confirm", headers=H(AT), json={"method": "upi"}).status_code == 200
     tt["second_confirm_refused"] += c.post(f"/api/counter/topups/{tp['id']}/confirm", headers=H(AT), json={"method": "cash"}).status_code == 409
@@ -99,5 +104,7 @@ for i in range(50):
     tt["credited_once"] += float(bal.get("balance", bal.get("wallet", {}).get("balance", -1))) == 100.0
 tt["sample_code"] = code
 R["topup"] = tt
-json.dump(R, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "results.json"), "w"), indent=1)
+out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results.json")
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump(R, fh, indent=1)
 print(json.dumps(R, indent=1))

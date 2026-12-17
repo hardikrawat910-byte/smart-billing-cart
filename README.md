@@ -108,33 +108,85 @@ Without the hardware, the website still runs. With `SCALE_ENABLED=1`, an admin-o
 - **Server:** Python, Flask, SQLAlchemy, MySQL 8, JWT login, optional Google sign-in
 - **Website:** plain HTML, CSS and JavaScript (no framework), installable as an app with an offline page
 - **Raspberry Pi:** Python with lgpio / RPi.GPIO, an HX711 driver, Picamera2, pyzbar for QR codes
-- **Hosting:** Render (web) and Aiven (MySQL), both on free plans
+- **Hosting:** Render (web) and TiDB Cloud Starter (MySQL-compatible), both on free plans
 - **Bundled libraries:** html5-qrcode, qrcodejs and the Plus Jakarta Sans font, served from the site itself so it works on networks that block CDNs (licences in `frontend-html/vendor/`)
 
 ## Run it yourself
 
-Quick start on a PC with Python 3.10+ and MySQL 8:
+Quick start on a PC with Python 3.12 (3.10+) and MySQL 8:
 
-```
-cd smart-billing-cart/backend
-copy .env.example .env        (Mac/Linux: cp .env.example .env), then set DB_PASSWORD (and ADMIN_PASSWORD)
-python -m venv venv
-venv\Scripts\activate         (Mac/Linux: source venv/bin/activate)
+```bash
+cd smart-billing-cart
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Mac/Linux: source .venv/bin/activate
+
 pip install -r requirements.txt
+# Optional (tests, linter, PDF label generator):
+pip install -r requirements-dev.txt
+
+cp backend/.env.example backend/.env   # Windows: copy backend\.env.example backend\.env
+# Edit backend/.env and set DB_PASSWORD, ADMIN_PASSWORD, JWT_SECRET, and DEVICE_KEY
+cd backend
 python seed.py
 python app.py
 ```
 
-Open http://localhost:5000 and log in as `admin@smartcart.local` with your `ADMIN_PASSWORD` (left blank, `seed.py` makes one up and prints it once). The full guide covers every setting, the Raspberry Pi setup, free 24/7 hosting, Google sign-in and every API route: **[SETUP.md](SETUP.md)**. The Pi program has its own guide in [pi/README.md](pi/README.md).
+Open http://localhost:5000 and log in as `admin@smartcart.local` with your `ADMIN_PASSWORD` (if left blank, `seed.py` creates one and prints it once).
+
+### Environment variables (`backend/.env.example`)
+
+| Group | Variables | Purpose |
+|---|---|---|
+| Database | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL`, `DB_SSL_CA`, `DB_CONNECT_TIMEOUT` | MySQL 8 / TiDB / Aiven connection and TLS |
+| Security & Auth | `JWT_SECRET`, `DEVICE_KEY`, `RATE_LIMIT`, `LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`, `REGISTER_PER_HOUR`, `GOOGLE_CLIENT_ID`, `ADMIN_GOOGLE_EMAILS`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | JWT signing, Pi `X-Device-Key`, brute-force lockout, Google OAuth, initial admin |
+| Scale & Camera | `SCALE_ENABLED`, `HARDWARE_MODE`, `WEIGHT_TOLERANCE_PCT`, `MIN_ITEM_WEIGHT_G`, `READING_MAX_AGE_SEC`, `COLOR_MAX_DISTANCE`, `UNSCANNED_ALERT_SEC`, `DEVICE_ONLINE_SECONDS` | Verification mode (`off` / `weight` / `full`) and sensor thresholds |
+| Wallet & Payments | `WALLET_WELCOME_AMOUNT`, `WALLET_MAX_TOPUP`, `UPI_ID`, `UPI_PAYEE_NAME`, `STORE_GSTIN`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_ALLOW_LIVE` | Wallet limits, UPI QR, GSTIN, and optional Razorpay TEST-mode top-ups |
+| Server & Cache | `PROXY_HOPS`, `CORS_ORIGINS`, `APP_UTC_OFFSET_MINUTES`, `LOW_STOCK_THRESHOLD`, `PRODUCT_CACHE_SECONDS`, `FLASK_DEBUG` | Reverse-proxy trust, CORS, local timezone offset, cache TTL |
+
+### Running scripts & tests
+
+- **Offline smoke tests & linter** (no MySQL server required):
+  ```bash
+  pytest -v
+  ruff check --select F,B,E9,W6 backend pi tools tests
+  ```
+- **Raspberry Pi agent (hardware or desktop simulation)**:
+  ```bash
+  python pi/cart_agent.py run --simulate --script "0:2,105:4,0:2"
+  ```
+- **Rebuild printable product QR/barcode PDFs**:
+  ```bash
+  python tools/make_labels.py
+  ```
+- **Server benchmark** (requires running MySQL 8 with seeded data, executed from `backend/`):
+  ```bash
+  ADMIN_PASSWORD=<your-admin-password> python ../tests/benchmark/bench.py
+  ```
+
+### Deployment (Render + TiDB Cloud)
+
+[render.yaml](render.yaml) configures a Python web service on Render:
+- **Build command:** `pip install -r backend/requirements.txt`
+- **Start command:** `cd backend && python seed.py --soft && gunicorn app:app --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT` (single worker keeps the in-memory product cache and device registry consistent; `--soft` lets the server boot and return clear 503 messages on `/api/health` if MySQL is temporarily unreachable)
+- **Health checks:** `/api/health/live` (process liveness for Render) and `/api/health` (full server + database check)
+- **Required production env vars:** `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL=1`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `JWT_SECRET`, `DEVICE_KEY`, `PROXY_HOPS=1`, `FLASK_DEBUG=0`
+
+The full guide covers every setting, the Raspberry Pi setup, free 24/7 hosting, Google sign-in and every API route: **[SETUP.md](SETUP.md)**. The Pi program has its own guide in [pi/README.md](pi/README.md).
 
 ## Project layout
 
 ```
-backend/         Flask server: routes, models, wallet, verification, seed data
-frontend-html/   Website pages, scripts, styles, icons, bundled libraries
-pi/              Raspberry Pi cart program, installer, autostart service
-render.yaml      One-click hosting on Render
-SETUP.md         Full setup and technical guide
+backend/             Flask server: routes, models, schema.sql, wallet, verification, seed data
+frontend-html/       Website pages, scripts, styles, icons, bundled libraries
+pi/                  Raspberry Pi cart program, installer, autostart service
+tools/               Utility scripts (make_labels.py for printable QR/barcode PDFs)
+tests/               Offline smoke tests (test_smoke.py) and server benchmark (benchmark/)
+docs/                Hardware photos, printable labels, screenshots, and project reports
+requirements.txt     Production dependencies (points to backend/requirements.txt)
+requirements-dev.txt Development, testing, linting, and label-generation dependencies
+render.yaml          One-click hosting on Render
+SETUP.md             Full setup and technical guide
 ```
 
 ## From prototype to product

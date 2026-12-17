@@ -1,4 +1,4 @@
-"""All 14 database tables (SQLAlchemy ORM). seed.py creates them in MySQL."""
+"""All 16 database tables (SQLAlchemy ORM). seed.py creates them in MySQL."""
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 

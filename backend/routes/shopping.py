@@ -5,10 +5,11 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from cache import products as product_cache
 from extensions import db
-from models import (HELP_REASONS, CartItem, HelpRequest, Order, OrderItem, Product, ShoppingListItem,
+from models import (HELP_REASONS, CartItem, HelpRequest, Order, OrderItem, ShoppingListItem,
                     utcnow)
 from services import admin_required, error, json_body, lock_user, login_required, to_int
 
@@ -50,11 +51,16 @@ def add_to_list(user):
     row = ShoppingListItem.query.filter_by(user_id=user.id, product_id=product.id).with_for_update().first()
     if row is None:
         if ShoppingListItem.query.filter_by(user_id=user.id).count() >= LIST_MAX:
+            db.session.rollback()
             return error(f"Your list is full ({LIST_MAX} items). Tick some off first.", 409)
         db.session.add(ShoppingListItem(user_id=user.id, product_id=product.id, quantity=quantity))
     else:
         row.quantity = min(99, row.quantity + quantity) if data.get("add") else quantity
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return error("Could not update your shopping list right now. Please try again.", 409)
     return jsonify(list_payload(user)), 201
 
 
@@ -108,6 +114,7 @@ def list_from_order(user, order_id):
     if order is None:
         return error("Bill not found", 404)
     lock_user(user.id)
+    current_count = ShoppingListItem.query.filter_by(user_id=user.id).count()
     added = 0
     for item in order.items:
         if product_cache.get(item.product_id) is None:
@@ -115,6 +122,8 @@ def list_from_order(user, order_id):
         row = (ShoppingListItem.query.filter_by(user_id=user.id, product_id=item.product_id)
                .with_for_update().first())
         if row is None:
+            if current_count + added >= LIST_MAX:
+                break
             db.session.add(ShoppingListItem(user_id=user.id, product_id=item.product_id,
                                             quantity=min(99, item.quantity)))
             added += 1
@@ -145,10 +154,13 @@ def set_budget(user):
 # ---------------- suggestions ----------------
 
 def published(ids, limit):
-    out = []
+    out, seen = [], set()
     for pid in ids:
+        if pid in seen:
+            continue
         p = product_cache.get(pid)
-        if p is not None and p.stock > 0 and p.to_dict() not in out:
+        if p is not None and p.stock > 0:
+            seen.add(pid)
             out.append(p.to_dict())
         if len(out) >= limit:
             break

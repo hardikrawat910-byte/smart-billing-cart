@@ -4,6 +4,10 @@ const main = document.getElementById('main');
 async function load() {
   if (!Auth.require()) return;
   const id = param('id');
+  if (!id) {
+    main.innerHTML = '<p class="card small muted">We couldn\'t find this order.</p>';
+    return;
+  }
   main.innerHTML = Skel.wrap(`${Skel.block(132)}
     <div class="card" style="margin-top:16px">${Skel.line(40, 8)}<div style="margin-top:14px">${Skel.line(80)}${Skel.line(65)}${Skel.line(72)}</div>
       <div style="margin-top:16px">${Skel.line(100, 14)}</div></div>

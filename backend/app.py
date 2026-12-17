@@ -19,7 +19,7 @@ from config import APP_VERSION, Config
 from extensions import db, jwt
 from routes import register_blueprints
 from security import add_security_headers, rate_limiter
-from services import hardware_mode
+from services import hardware_mode, to_int
 
 # Some Windows PCs map .js to text/plain in the registry, which can stop the pages' scripts.
 mimetypes.add_type("application/javascript", ".js")
@@ -47,6 +47,18 @@ def _expired_token(_header, _payload):
 DB_DOWN_MESSAGE = "The shop's database is not answering right now. Please try again in a minute."
 # MySQL error numbers that mean "busy" (lock wait timeout, deadlock) rather than "unreachable"
 DB_BUSY_CODES = {1205, 1213}
+
+
+def _safe_rollback():
+    try:
+        db.session.rollback()
+    except Exception:
+        pass
+
+
+def _proxy_hops():
+    hops = to_int(os.getenv("PROXY_HOPS"), 1)
+    return max(0, 1 if hops is None else hops)
 
 
 def _wait_text(seconds):
@@ -117,7 +129,7 @@ def create_app():
     # so the real visitor IP (login lockout) and https (security headers) are known.
     # PROXY_HOPS = how many proxies sit in front of the app (Render: 1). Check it once the site is live:
     # Admin > Hardware shows "Your address as the server sees it" (GET /api/admin/system).
-    hops = max(0, int(os.getenv("PROXY_HOPS", "1") or 1))
+    hops = _proxy_hops()
     if hops:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
 
@@ -169,10 +181,10 @@ def create_app():
         schema_guard.ensure(app)          # (re)creates the database/tables if they are missing
         try:
             db.session.execute(text("SELECT 1"))
-            db.session.rollback()
+            _safe_rollback()
             database_ok = True
         except Exception as exc:
-            db.session.rollback()
+            _safe_rollback()
             app.logger.warning("Health check: database not answering: %s", exc)
             database_ok = False
         body = dict(ok=database_ok, database="ok" if database_ok else "unreachable",
@@ -245,7 +257,7 @@ def create_app():
     @app.errorhandler(Exception)
     def server_error(exc):
         app.logger.exception("Unhandled error")
-        db.session.rollback()
+        _safe_rollback()
         return jsonify(error="Something went wrong on the server"), 500
 
     return app
@@ -257,4 +269,7 @@ if __name__ == "__main__":
     # host 0.0.0.0 so phones and the Raspberry Pi on the same WiFi can reach this laptop.
     # FLASK_DEBUG=1 in .env gives auto-reload while coding; keep it 0 when the site is public,
     # because the debugger lets whoever opens the error page run code on this PC.
-    app.run(host="0.0.0.0", port=5000, debug=os.getenv("FLASK_DEBUG", "0") == "1")
+    port = to_int(os.getenv("PORT"), 5000)
+    if port is None or not 1 <= port <= 65535:
+        port = 5000
+    app.run(host="0.0.0.0", port=port, debug=os.getenv("FLASK_DEBUG", "0") == "1")

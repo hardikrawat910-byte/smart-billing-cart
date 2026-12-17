@@ -15,8 +15,14 @@ def _env(name, default=""):
 
 
 # Values that were ever shipped as examples. They are public, so they never count as a secret.
-_PLACEHOLDERS = {"change-me", "change-me-to-a-long-random-string", "dev-only-change-me-dev-only-change-me",
-                 "esp32-shared-secret"}
+_PLACEHOLDERS = {
+    "change-me",
+    "change-me-to-a-long-random-string",
+    "dev-only-change-me-dev-only-change-me",
+    "esp32-shared-secret",
+    "your-random-jwt-secret-here",
+    "your-random-device-key-here",
+}
 
 
 def _secret(name, filename, nbytes):
@@ -46,9 +52,9 @@ DB_PASSWORD = _env("DB_PASSWORD")
 DB_HOST = _env("DB_HOST", "127.0.0.1")
 try:
     DB_PORT = int(_env("DB_PORT", "3306"))
-except ValueError:
+except ValueError as exc:
     raise SystemExit(f"DB_PORT must be the MySQL port number (digits only), not {_env('DB_PORT')!r}. "
-                     "Fix it in backend/.env or in the Render Environment settings.")
+                     "Fix it in backend/.env or in the Render Environment settings.") from exc
 DB_NAME = _env("DB_NAME", "smart_billing")
 DB_SSL = _env("DB_SSL", "0").lower() in ("1", "true", "yes", "required")
 DB_SSL_CA = _env("DB_SSL_CA")

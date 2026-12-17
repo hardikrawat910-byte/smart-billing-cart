@@ -1,6 +1,37 @@
+# Virtual environments & dependencies
 venv/
+.venv/
+node_modules/
+
+# Build & framework outputs
+dist/
+build/
+.next/
+
+# Environment & generated secrets
 .env
-__pycache__/
-uploads/
+.env.*
+!.env.example
 .jwt_secret
 .device_key
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+*.egg-info/
+
+# Runtime uploads & generated Pi files
+uploads/
+pi/cart_agent.ini
+pi/test.jpg
+
+# Editor, OS & log files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
+.DS_Store
+Thumbs.db

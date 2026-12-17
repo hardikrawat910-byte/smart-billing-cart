@@ -81,7 +81,7 @@ async function confirmTopup(btn) {
 
 document.getElementById('main').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-confirm]');
-  if (btn) confirmTopup(btn);
+  if (btn && !busy) confirmTopup(btn);
   const again = e.target.closest('button[data-relookup]');
   if (again && !busy) lookup(again.dataset.relookup);
 });
@@ -234,7 +234,7 @@ document.getElementById('credit-form').addEventListener('submit', async (e) => {
     e.target.reset();
     refresh();
   } catch (err) {
-    Object.entries(err.data.fields || {}).forEach(([k, msg]) => {
+    Object.entries((err.data && err.data.fields) || {}).forEach(([k, msg]) => {
       const el = document.querySelector(`#credit-form .field-error[data-for="${k}"]`);
       if (el) el.textContent = msg;
     });
