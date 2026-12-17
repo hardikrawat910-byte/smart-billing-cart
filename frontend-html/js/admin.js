@@ -501,7 +501,7 @@ function setupForm() {
       toast((editingId ? 'Product updated' : 'Product created') + note);
       loadProducts();
     } catch (err) {
-      Object.entries(err.data.fields || {}).forEach(([key, msg]) => {
+      Object.entries((err.data && err.data.fields) || {}).forEach(([key, msg]) => {
         const el = form.querySelector(`.field-error[data-for="${key}"]`);
         if (el) el.textContent = msg;
       });
@@ -649,7 +649,8 @@ function setupQrDialog() {
     if (!canvas) return;
     const a = document.createElement('a');
     a.href = canvas.toDataURL('image/png');
-    a.download = `${document.getElementById('qr-code-text').textContent}.png`;
+    const safeName = document.getElementById('qr-code-text').textContent.replace(/[^\w.-]+/g, '_') || 'product-qr';
+    a.download = `${safeName}.png`;
     a.click();
   };
 }

@@ -68,6 +68,7 @@ def add_item(user):
         return error("Product not found", 404)
     _, problem = add_to_cart(user, product, quantity)
     if problem:
+        db.session.rollback()
         return problem
     db.session.commit()
     return jsonify(cart_payload(user)), 201
@@ -79,21 +80,27 @@ def update_item(user, item_id):
     lock_user(user.id)
     item = CartItem.query.filter_by(id=item_id, user_id=user.id).with_for_update().first()
     if item is None:
+        db.session.rollback()
         return error("Cart item not found", 404)
     quantity = to_int(json_body().get("quantity"))
     if quantity is None:
+        db.session.rollback()
         return error("Send quantity as a whole number", 422)
     if quantity <= 0:
         db.session.delete(item)
     else:
         if quantity > item.quantity and hardware_mode() != "off":
+            db.session.rollback()
             return error("Scan the item again to add another one.", 403)
         p = item.product
         if quantity > item.quantity and (p.deleted_at is not None or p.status != "published"):
+            db.session.rollback()
             return error(f"{p.name} is no longer sold. You can only remove it from the cart.", 409)
         if quantity > MAX_QTY:
+            db.session.rollback()
             return error(f"You can add at most {MAX_QTY} of one item", 409)
         if quantity > item.product.stock:
+            db.session.rollback()
             return error(f"Only {item.product.stock} of {item.product.name} left in stock", 409)
         item.quantity = quantity
     db.session.commit()
