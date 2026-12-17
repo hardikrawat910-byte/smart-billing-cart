@@ -32,10 +32,12 @@ def enabled():
     if not (cfg.get("RAZORPAY_KEY_ID") and cfg.get("RAZORPAY_KEY_SECRET")):
         return False
     # razorpay_orders reads the environment; keep it in step with the app's settings
-    os.environ.setdefault("RAZORPAY_KEY_ID", cfg["RAZORPAY_KEY_ID"])
-    os.environ.setdefault("RAZORPAY_KEY_SECRET", cfg["RAZORPAY_KEY_SECRET"])
-    if cfg.get("RAZORPAY_WEBHOOK_SECRET"):
-        os.environ.setdefault("RAZORPAY_WEBHOOK_SECRET", cfg["RAZORPAY_WEBHOOK_SECRET"])
+    if not (os.environ.get("RAZORPAY_KEY_ID") or "").strip():
+        os.environ["RAZORPAY_KEY_ID"] = cfg["RAZORPAY_KEY_ID"]
+    if not (os.environ.get("RAZORPAY_KEY_SECRET") or "").strip():
+        os.environ["RAZORPAY_KEY_SECRET"] = cfg["RAZORPAY_KEY_SECRET"]
+    if cfg.get("RAZORPAY_WEBHOOK_SECRET") and not (os.environ.get("RAZORPAY_WEBHOOK_SECRET") or "").strip():
+        os.environ["RAZORPAY_WEBHOOK_SECRET"] = cfg["RAZORPAY_WEBHOOK_SECRET"]
     return cfg["RAZORPAY_KEY_ID"].startswith("rzp_test_") or rzp.live_allowed()
 
 

@@ -249,8 +249,8 @@ def open_pins():
         pass
     try:
         return RpiGpioPins()
-    except ImportError:
-        raise SystemExit("No GPIO library found. Run:  sudo apt install -y python3-lgpio")
+    except ImportError as exc:
+        raise SystemExit("No GPIO library found. Run:  sudo apt install -y python3-lgpio") from exc
 
 
 # =====================================================================
@@ -440,14 +440,14 @@ class PiCamera:
         if picamera2_module is None:
             try:
                 from picamera2 import Picamera2
-            except ImportError:
-                raise SystemExit("Picamera2 is missing. Run:  sudo apt install -y python3-picamera2")
+            except ImportError as exc:
+                raise SystemExit("Picamera2 is missing. Run:  sudo apt install -y python3-picamera2") from exc
         else:
             Picamera2 = picamera2_module.Picamera2
         try:
             self.cam = Picamera2()
         except (IndexError, RuntimeError) as exc:
-            raise SystemExit(f"No camera found ({exc}). Check the ribbon cable, then run: rpicam-hello --list-cameras")
+            raise SystemExit(f"No camera found ({exc}). Check the ribbon cable, then run: rpicam-hello --list-cameras") from exc
         self.lock = threading.Lock()          # the scale and the QR reader share the camera
         self.cam.configure(self.cam.create_still_configuration(main={"size": (width, height)}))
         self.cam.start()
@@ -548,9 +548,15 @@ class SimScale:
 
     def _play(self):
         for part in self.script.split(","):
-            grams, seconds = part.split(":")
-            self.value = float(grams)
-            time.sleep(float(seconds))
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                grams, seconds = part.split(":", 1)
+                self.value = float(grams)
+                time.sleep(max(0.0, float(seconds)))
+            except ValueError:
+                log(f"Ignoring invalid --script step {part!r} (expected grams:seconds)")
         self.done = True
 
     def _keyboard(self):
@@ -769,41 +775,47 @@ def cmd_test_camera(cfg, args):
     camera = build_camera(cfg, args.simulate, args.sim_colour, args.sim_view)
     if camera is None:
         raise SystemExit("The camera is disabled in cart_agent.ini ([camera] enabled = no).")
-    data = camera.jpeg()
-    path = os.path.join(HERE, "test.jpg")
-    with open(path, "wb") as fh:
-        fh.write(data)
-    colour = centre_colour(data)
-    print(f"Saved {path} ({len(data) // 1024} KB).", f"Centre colour {colour}." if colour else "")
-    qr = QrReader()
-    if qr.kind == "missing":
-        print("QR reader missing - run:  sudo pip3 install --break-system-packages pyzbar")
-    else:
-        codes = qr.decode(camera.gray_frame())
-        print(f"QR codes in view ({qr.kind}): {', '.join(codes) if codes else 'none'}")
-    camera.close()
+    try:
+        data = camera.jpeg()
+        path = os.path.join(HERE, "test.jpg")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        colour = centre_colour(data)
+        print(f"Saved {path} ({len(data) // 1024} KB).", f"Centre colour {colour}." if colour else "")
+        qr = QrReader()
+        if qr.kind == "missing":
+            print("QR reader missing - run:  sudo pip3 install --break-system-packages pyzbar")
+        else:
+            codes = qr.decode(camera.gray_frame())
+            print(f"QR codes in view ({qr.kind}): {', '.join(codes) if codes else 'none'}")
+    finally:
+        camera.close()
 
 
 def cmd_test_lights(cfg, args):
     pins = None if args.simulate else open_pins()
-    lights = build_lights(cfg, pins)
-    if pins is not None:
-        for name, pin in (("green LED", lights.green), ("red LED", lights.red), ("buzzer", lights.buzzer)):
-            if pin < 0:
-                print(f"{name}: not set in cart_agent.ini")
-                continue
-            print(f"{name} on GPIO {pin} ...")
-            lights._set(int(name == "green LED"), int(name == "red LED"), int(name == "buzzer"))
-            time.sleep(0.4 if name == "buzzer" else 1.0)
-            lights._set(0, 0, 0)
-            time.sleep(0.3)
-    for name in ("ok", "used", "invalid", "hold", "unscanned"):
-        print(f"pattern '{name}'")
-        lights.show(name)
-        time.sleep(2.6)
-    lights.close()
-    if pins is not None:
-        pins.close()
+    lights = None
+    try:
+        lights = build_lights(cfg, pins)
+        if pins is not None:
+            for name, pin in (("green LED", lights.green), ("red LED", lights.red), ("buzzer", lights.buzzer)):
+                if pin < 0:
+                    print(f"{name}: not set in cart_agent.ini")
+                    continue
+                print(f"{name} on GPIO {pin} ...")
+                lights._set(int(name == "green LED"), int(name == "red LED"), int(name == "buzzer"))
+                time.sleep(0.4 if name == "buzzer" else 1.0)
+                lights._set(0, 0, 0)
+                time.sleep(0.3)
+        for name in ("ok", "used", "invalid", "hold", "unscanned"):
+            print(f"pattern '{name}'")
+            lights.show(name)
+            time.sleep(2.6)
+    finally:
+        if lights is not None:
+            lights.close()
+        if pins is not None:
+            pins.close()
 
 
 def cmd_test_scale(cfg, args):
@@ -831,34 +843,36 @@ def cmd_calibrate(cfg, args):
     if args.simulate:
         raise SystemExit("Calibrate needs the real HX711 (leave out --simulate).")
     pins = open_pins()
-    hx = HX711(pins, cfg.getint("scale", "dt_pin", fallback=5), cfg.getint("scale", "sck_pin", fallback=6))
-    scale = Scale(hx, 0)
-    input("1) Take everything off the platform, then press Enter... ")
-    print("   Reading the HX711 (a few seconds)...", flush=True)
-    zero = scale.average_raw(20)
-    print(f"   empty reading: {zero:.0f}")
-    while True:
-        text = input("2) Put an object of known weight on the platform and type its grams (e.g. 500): ")
-        try:
-            known = float(text)
-            if known > 0:
-                break
-        except ValueError:
-            pass
-        print("   Type the weight as a number of grams.")
-    print("   Reading the HX711 (a few seconds)...", flush=True)
-    loaded = scale.average_raw(20)
-    factor = (loaded - zero) / known
-    if abs(factor) < 1:
-        raise SystemExit("The reading did not change. Check the load cell wires on E+/E-/A+/A- and that the "
-                         "platform presses on the free end of the bar.")
-    save_scale_factor(factor)
-    scale.factor, scale.offset = factor, zero
-    check = scale.grams()
-    print(f"   scale_factor = {factor:.4f} saved to cart_agent.ini")
-    if check is not None:
-        print(f"   Check: it now reads {check:.1f} g (should be about {known:g} g).")
-    pins.close()
+    try:
+        hx = HX711(pins, cfg.getint("scale", "dt_pin", fallback=5), cfg.getint("scale", "sck_pin", fallback=6))
+        scale = Scale(hx, 0)
+        input("1) Take everything off the platform, then press Enter... ")
+        print("   Reading the HX711 (a few seconds)...", flush=True)
+        zero = scale.average_raw(20)
+        print(f"   empty reading: {zero:.0f}")
+        while True:
+            text = input("2) Put an object of known weight on the platform and type its grams (e.g. 500): ")
+            try:
+                known = float(text)
+                if known > 0:
+                    break
+            except ValueError:
+                pass
+            print("   Type the weight as a number of grams.")
+        print("   Reading the HX711 (a few seconds)...", flush=True)
+        loaded = scale.average_raw(20)
+        factor = (loaded - zero) / known
+        if abs(factor) < 1:
+            raise SystemExit("The reading did not change. Check the load cell wires on E+/E-/A+/A- and that the "
+                             "platform presses on the free end of the bar.")
+        save_scale_factor(factor)
+        scale.factor, scale.offset = factor, zero
+        check = scale.grams()
+        print(f"   scale_factor = {factor:.4f} saved to cart_agent.ini")
+        if check is not None:
+            print(f"   Check: it now reads {check:.1f} g (should be about {known:g} g).")
+    finally:
+        pins.close()
 
 
 class Agent:
@@ -990,10 +1004,13 @@ class Agent:
         if kind == "placed":
             photo_note = ""
             if self.camera is not None:
-                data = self.camera.jpeg()
-                status, payload = self.server.send_photo(data)
-                colour = (payload.get("reading") or {}).get("color_hex") if status == 201 else None
-                photo_note = f", photo {colour or explain(status, payload)}"
+                try:
+                    data = self.camera.jpeg()
+                    status, payload = self.server.send_photo(data)
+                    colour = (payload.get("reading") or {}).get("color_hex") if status == 201 else None
+                    photo_note = f", photo {colour or explain(status, payload)}"
+                except Exception as exc:
+                    photo_note = f", photo failed ({exc})"
             status, payload = self.server.send_weight(grams)
             log(f"item {grams:.1f} g -> weight {explain(status, payload)}{photo_note}")
             if status == 201:
@@ -1002,8 +1019,11 @@ class Agent:
                 if reading_id and self.mode not in (None, "off"):
                     self.watch_unscanned(reading_id, grams)
         elif kind == "emptied":
-            self.server.send_weight(0.0)
-            log("platform empty")
+            status, payload = self.server.send_weight(0.0)
+            if status == 201:
+                log("platform empty")
+            else:
+                log(f"platform empty (server sync failed: {explain(status, payload)})")
         elif kind == "removed":
             log(f"item taken out ({grams:.1f} g)")
 
@@ -1034,10 +1054,13 @@ class Agent:
     def run(self):
         args, cfg = self.args, self.cfg
         typed = args.simulate or args.type_weight
-        self.pins = None if args.simulate else open_pins()
-        self.lights = build_lights(cfg, self.pins)
-        self.scale = self.camera = None
+        self.pins = None
+        self.lights = None
+        self.scale = None
+        self.camera = None
         try:
+            self.pins = None if args.simulate else open_pins()
+            self.lights = build_lights(cfg, self.pins)
             self.connect()
             if self.stop.is_set():
                 return
@@ -1080,11 +1103,12 @@ class Agent:
             print("\nStopped.")
         finally:
             self.stop.set()
-            self.lights.close()
-            if self.camera is not None:
-                self.camera.close()
-            if self.pins is not None:
-                self.pins.close()
+            for resource in (self.lights, self.camera, self.pins):
+                if resource is not None:
+                    try:
+                        resource.close()
+                    except Exception as exc:
+                        log(f"Cleanup warning: {exc}")
 
     def loop(self):
         detector = PlacementDetector(self.cfg.get("scale", "mode", fallback="platform").strip().lower(),
@@ -1130,7 +1154,7 @@ def main(argv=None):
     try:
         commands[args.command](cfg, args)
     except RuntimeError as err:          # hardware problems: a plain message instead of a traceback
-        raise SystemExit(f"Error: {err}")
+        raise SystemExit(f"Error: {err}") from err
 
 
 if __name__ == "__main__":

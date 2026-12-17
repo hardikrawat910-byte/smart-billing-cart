@@ -13,8 +13,8 @@ CREATE TABLE users (
   google_sub     VARCHAR(64) NULL UNIQUE,    -- Google account id (Google sign-in)
   organization   VARCHAR(120) NULL,
   role           ENUM('user','admin') NOT NULL DEFAULT 'user',
-  wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0,  -- CartLess Wallet (INR)
-    shopping_budget DECIMAL(10, 2) NULL,               -- optional spending limit
+  wallet_balance  DECIMAL(10,2) NOT NULL DEFAULT 0,  -- CartLess Wallet (INR)
+  shopping_budget DECIMAL(10,2) NULL,                -- optional spending limit
   created_at     DATETIME NOT NULL,
   updated_at     DATETIME NOT NULL
 ) ENGINE=InnoDB;
@@ -26,12 +26,13 @@ CREATE TABLE products (
   description   TEXT NULL,
   image_url     VARCHAR(500) NULL,
   price         DECIMAL(10,2) NOT NULL,
-    mrp             DECIMAL(10, 2) NULL,               -- printed MRP; above price = an offer
+  mrp           DECIMAL(10,2) NULL,            -- printed MRP; above price = an offer
   stock         INT NOT NULL DEFAULT 0,
   qr_code       VARCHAR(120) NOT NULL UNIQUE,  -- the product code: barcode number on the pack or QR label text
   weight_min_g  DECIMAL(8,1) NULL,             -- expected weight range (scale check)
   weight_max_g  DECIMAL(8,1) NULL,
   ref_color     VARCHAR(7) NULL,               -- reference colour #rrggbb (camera check)
+  gst_rate      DECIMAL(5,2) NULL,             -- % GST included in the price
   status        ENUM('draft','published') NOT NULL DEFAULT 'draft',
   deleted_at    DATETIME NULL,                 -- soft delete keeps order history intact
   created_at    DATETIME NOT NULL,
@@ -78,7 +79,8 @@ CREATE TABLE order_items (
   product_name  VARCHAR(120) NOT NULL,         -- snapshot: renames never rewrite bills
   quantity      INT NOT NULL,
   unit_price    DECIMAL(10,2) NOT NULL,        -- snapshot: price changes never rewrite bills
-    unit_mrp        DECIMAL(10, 2) NULL,               -- MRP at purchase when on offer
+  unit_mrp      DECIMAL(10,2) NULL,            -- MRP at purchase when on offer
+  gst_rate      DECIMAL(5,2) NULL,             -- GST % at purchase (NULL: older bills)
   FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   FOREIGN KEY (product_id) REFERENCES products(id)
 ) ENGINE=InnoDB;
@@ -131,8 +133,38 @@ CREATE TABLE topup_requests (                  -- wallet top-up tokens (T-000042
   created_at    DATETIME NOT NULL,
   paid_at       DATETIME NULL,
   confirmed_by  INT NULL,                       -- staff member who took the money
+  INDEX ix_topup_requests_user_id (user_id),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (confirmed_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE stock_movements (                 -- every change to a product's stock
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  product_id   INT NOT NULL,
+  `change`     INT NOT NULL,                   -- + in, - out
+  stock_after  INT NOT NULL,
+  reason       ENUM('sale','restock','edit','new') NOT NULL,
+  order_id     INT NULL,                       -- the bill, for sales
+  staff_id     INT NULL,                       -- who restocked or edited
+  created_at   DATETIME NOT NULL,
+  INDEX ix_stock_movements_product_id (product_id),
+  INDEX ix_stock_movements_created_at (created_at),
+  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE online_payments (                 -- Razorpay online wallet top-ups
+  id                   INT AUTO_INCREMENT PRIMARY KEY,
+  user_id              INT NOT NULL,
+  amount               DECIMAL(10,2) NOT NULL,
+  razorpay_order_id    VARCHAR(40) NOT NULL UNIQUE,
+  razorpay_payment_id  VARCHAR(40) NULL UNIQUE,
+  status               ENUM('created','paid','failed') NOT NULL DEFAULT 'created',
+  credited_by          VARCHAR(10) NULL,       -- "page" or "webhook"
+  wallet_txn_id        INT NULL,
+  created_at           DATETIME NOT NULL,
+  paid_at              DATETIME NULL,
+  INDEX ix_online_payments_user_id (user_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE wallet_transactions (             -- every change to a wallet, with the balance after it
@@ -179,11 +211,12 @@ CREATE TABLE shopping_list_items (             -- what the shopper plans to buy 
     product_id  INT NOT NULL,
     quantity    INT NOT NULL DEFAULT 1,
     created_at  DATETIME NOT NULL,
+    INDEX ix_shopping_list_items_user_id (user_id),
     CONSTRAINT uq_list_user_product UNIQUE (user_id, product_id),
     CONSTRAINT ck_list_quantity CHECK (quantity BETWEEN 1 AND 99),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-);
+) ENGINE=InnoDB;
 
 CREATE TABLE help_requests (                   -- "Call staff" from the shopper's phone
     id          INT AUTO_INCREMENT PRIMARY KEY,
@@ -195,6 +228,7 @@ CREATE TABLE help_requests (                   -- "Call staff" from the shopper'
     staff_id    INT NULL,
     created_at  DATETIME NOT NULL,
     updated_at  DATETIME NOT NULL,
+    INDEX ix_help_requests_user_id (user_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (staff_id) REFERENCES users(id) ON DELETE SET NULL
-);
+) ENGINE=InnoDB;

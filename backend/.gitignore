@@ -1,6 +1,11 @@
 venv/
+.venv/
 .env
+.env.*
+!.env.example
 __pycache__/
+*.py[cod]
 uploads/
 .jwt_secret
 .device_key
+*.log

@@ -27,7 +27,8 @@ FONT, BOLD = "Helvetica", "Helvetica-Bold"
 
 def catalogue():
     """Reads the item(...) rows of CATALOGUE in backend/seed.py without importing it (no database needed)."""
-    tree = ast.parse(open(os.path.join(ROOT, "backend", "seed.py"), encoding="utf-8").read())
+    with open(os.path.join(ROOT, "backend", "seed.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
     for node in tree.body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "CATALOGUE":
             return [dict(category=ast.literal_eval(c.args[0]), name=ast.literal_eval(c.args[1]),
